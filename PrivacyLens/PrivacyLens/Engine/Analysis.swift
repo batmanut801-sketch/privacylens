@@ -56,6 +56,7 @@ struct SiteGroup: Identifiable, Hashable {
     var domains: [DomainRecord]
     var hits: Int
     var trackerCount: Int
+    var isIP: Bool = false
 
     var id: String { site }
 }
@@ -165,6 +166,7 @@ enum Analysis {
             if var existing = domains[record.domain] {
                 existing.hits += record.hits
                 existing.isTracker = existing.isTracker || record.isTracker
+                existing.nonAppHits = (existing.nonAppHits ?? 0) + (record.nonAppHits ?? 0)
                 existing.firstSeen = NDJSONParser.earliest(existing.firstSeen, record.firstSeen)
                 existing.lastSeen = NDJSONParser.latest(existing.lastSeen, record.lastSeen)
                 if existing.context == nil { existing.context = record.context }
@@ -301,7 +303,9 @@ enum Analysis {
     static func siteGroups(for app: AppRecord) -> [SiteGroup] {
         var groups: [String: [DomainRecord]] = [:]
         for record in app.domains {
-            groups[site(of: record.domain), default: []].append(record)
+            // IP addresses are not sites: keep them together in their own group.
+            let key = record.isIPAddress ? "IP addresses" : site(of: record.domain)
+            groups[key, default: []].append(record)
         }
         return groups.map { key, records in
             let sorted = records.sorted { a, b in a.hits != b.hits ? a.hits > b.hits : a.domain < b.domain }
@@ -309,7 +313,8 @@ enum Analysis {
                 site: key,
                 domains: sorted,
                 hits: sorted.reduce(0) { $0 + $1.hits },
-                trackerCount: sorted.filter { $0.isTracker }.count
+                trackerCount: sorted.filter { $0.isTracker }.count,
+                isIP: records.allSatisfy { $0.isIPAddress }
             )
         }.sorted { a, b in a.hits != b.hits ? a.hits > b.hits : a.site < b.site }
     }
@@ -417,6 +422,7 @@ enum Analysis {
                         var updated = existing.domain ?? record
                         updated.hits += record.hits
                         updated.isTracker = updated.isTracker || record.isTracker
+                        updated.nonAppHits = (updated.nonAppHits ?? 0) + (record.nonAppHits ?? 0)
                         existing.domain = updated
                         for item in matched where !existing.matches.contains(item) && existing.matches.count < 6 {
                             existing.matches.append(item)
