@@ -2,6 +2,7 @@ import SwiftUI
 
 struct OverviewView: View {
     @EnvironmentObject var store: ReportStore
+    @EnvironmentObject var copyCenter: CopyCenter
 
     var body: some View {
         let totals = OverviewTotals.make(reports: store.scopedReports)
@@ -50,8 +51,16 @@ struct OverviewView: View {
                                         .font(.caption)
                                         .foregroundStyle(.secondary)
                                         .monospacedDigit()
+                                    CopyButton(text: item.domain)
                                 }
                                 .padding(.vertical, 3)
+                                .contextMenu {
+                                    Button {
+                                        copyCenter.copy(item.domain)
+                                    } label: {
+                                        Label("Copy domain", systemImage: "doc.on.doc")
+                                    }
+                                }
                                 if index != totals.topTrackingDomains.count - 1 { Divider() }
                             }
                         }

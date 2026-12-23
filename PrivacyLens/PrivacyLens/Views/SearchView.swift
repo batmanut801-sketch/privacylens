@@ -2,6 +2,7 @@ import SwiftUI
 
 struct SearchView: View {
     @EnvironmentObject var store: ReportStore
+    @EnvironmentObject var copyCenter: CopyCenter
     @State private var query = ""
 
     private func groups(from hits: [SearchHit]) -> [(bundleId: String, hits: [SearchHit])] {
@@ -73,15 +74,30 @@ struct SearchView: View {
                                             .font(.caption)
                                             .foregroundStyle(.secondary)
                                             .monospacedDigit()
+                                        CopyButton(text: record.domain)
                                     }
                                     ForEach(hit.matches.filter { $0 != record.domain }.prefix(4), id: \.self) { match in
                                         Text(match)
                                             .font(.caption2)
                                             .foregroundStyle(.secondary)
                                             .lineLimit(1)
+                                            .contextMenu {
+                                                Button {
+                                                    copyCenter.copy(match)
+                                                } label: {
+                                                    Label("Copy domain", systemImage: "doc.on.doc")
+                                                }
+                                            }
                                     }
                                 }
                                 .padding(.vertical, 2)
+                                .contextMenu {
+                                    Button {
+                                        copyCenter.copy(record.domain)
+                                    } label: {
+                                        Label("Copy domain", systemImage: "doc.on.doc")
+                                    }
+                                }
                             } else {
                                 Text("Matched app name")
                                     .font(.subheadline)
