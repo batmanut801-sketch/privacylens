@@ -115,6 +115,7 @@ struct AppRow: View {
 
 struct AppDetailView: View {
     let app: AppRecord
+    @EnvironmentObject var copyCenter: CopyCenter
     @State private var expandedSites: Set<String> = []
 
     var body: some View {
@@ -159,7 +160,7 @@ struct AppDetailView: View {
                 }
             }
 
-            Section("Domains by site") {
+            Section {
                 if sites.isEmpty {
                     Text("No network activity in this report.")
                         .font(.subheadline)
@@ -180,6 +181,25 @@ struct AppDetailView: View {
                         } label: {
                             SiteLabel(group: group)
                         }
+                    }
+                }
+            } header: {
+                HStack(spacing: 8) {
+                    Text("Domains by site")
+                    Spacer(minLength: 4)
+                    if !app.domains.isEmpty {
+                        Button {
+                            copyCenter.copy(
+                                CopySupport.listText(app.domains.map { $0.domain }),
+                                confirmation: "Copied all \(app.domains.count) domains"
+                            )
+                        } label: {
+                            Label("Copy all", systemImage: "doc.on.doc")
+                                .font(.caption.weight(.semibold))
+                        }
+                        .buttonStyle(.borderless)
+                        .textCase(nil)
+                        .accessibilityLabel("Copy all domains")
                     }
                 }
             }

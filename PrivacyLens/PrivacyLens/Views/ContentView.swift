@@ -3,6 +3,7 @@ import SwiftUI
 struct ContentView: View {
     @EnvironmentObject var store: ReportStore
     @Environment(\.scenePhase) private var scenePhase
+    @StateObject private var copyCenter = CopyCenter()
     @State private var selection = 0
 
     var body: some View {
@@ -27,6 +28,8 @@ struct ContentView: View {
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { store.importPendingSharedFiles() }
         }
+        .environmentObject(copyCenter)
+        .overlay(alignment: .bottom) { CopyToast() }
     }
 }
 
