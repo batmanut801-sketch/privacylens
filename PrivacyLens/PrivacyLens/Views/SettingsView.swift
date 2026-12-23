@@ -37,6 +37,7 @@ struct SettingsView: View {
             Section("Your privacy") {
                 Text("All analysis happens on this iPhone. Imported reports are stored only in this app's own Application Support folder. Nothing is uploaded. The app has no network code.")
                 Text("A domain is marked as a tracker when Apple's export flags it (domainType 1). Apple describes these as domains that may collect information across apps and websites.")
+                Text("Domain categories (Ads, Trackers, Social, Other) come from a local built-in list in the app. Ads are ad networks and ad-serving domains. The app makes no network calls to classify a domain.")
             }
             .font(.subheadline)
 

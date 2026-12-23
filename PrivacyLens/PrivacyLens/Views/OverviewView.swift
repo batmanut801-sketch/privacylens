@@ -42,9 +42,12 @@ struct OverviewView: View {
                                         Text(item.domain)
                                             .font(.subheadline)
                                             .lineLimit(1)
-                                        Text("\(item.apps) app\(item.apps == 1 ? "" : "s")")
-                                            .font(.caption2)
-                                            .foregroundStyle(.secondary)
+                                        HStack(spacing: 6) {
+                                            DomainCategoryBadge(category: DomainClassifier.category(forDomain: item.domain, appleTracker: true))
+                                            Text("\(item.apps) app\(item.apps == 1 ? "" : "s")")
+                                                .font(.caption2)
+                                                .foregroundStyle(.secondary)
+                                        }
                                     }
                                     Spacer(minLength: 6)
                                     Text("\(item.hits.formatted()) hits")

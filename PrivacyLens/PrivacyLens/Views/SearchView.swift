@@ -67,7 +67,7 @@ struct SearchView: View {
                                         Text(record.domain)
                                             .font(.subheadline.weight(.semibold))
                                             .lineLimit(1)
-                                        if record.isTracker { TrackerBadge() }
+                                        DomainCategoryBadge(category: DomainClassifier.category(for: record))
                                         if record.isIPAddress { IPBadge() }
                                         Spacer(minLength: 4)
                                         Text("\(record.hits.formatted()) hits")

@@ -118,6 +118,67 @@ enum ParserCheck {
             failures += 1
         }
 
+        // Domain categories: local rules label ads, trackers and social domains.
+        let adChecks = [
+            ("api.doubleclick.net", DomainCategory.ads),
+            ("ads.google.com", DomainCategory.ads),
+            ("applovin.com", DomainCategory.ads),
+            ("www.google-analytics.com", DomainCategory.trackers),
+            ("api.appsflyer.com", DomainCategory.trackers),
+            ("graph.facebook.com", DomainCategory.social),
+            ("api.whatsapp.net", DomainCategory.social),
+            ("www.apple.com", DomainCategory.other),
+            ("142.250.72.14", DomainCategory.other),
+            ("2001:4860:4860::8888", DomainCategory.other)
+        ]
+        print("File: domain categories")
+        for (domain, expected) in adChecks {
+            let got = DomainClassifier.category(forDomain: domain)
+            print("  \(domain) -> \(got.title)")
+            if got != expected {
+                print("FAIL: \(domain) should be \(expected.title), got \(got.title)")
+                failures += 1
+            }
+        }
+        if DomainClassifier.category(forDomain: "unknown-tracker.example", appleTracker: true) != .trackers {
+            print("FAIL: an Apple tracker flag should give Trackers")
+            failures += 1
+        }
+        if !DomainClassifier.isAdDomain("cdn.doubleclick.net") || DomainClassifier.isAdDomain("example.com") {
+            print("FAIL: isAdDomain did not detect an ad domain")
+            failures += 1
+        }
+        let ipRecord = DomainRecord(domain: "142.250.72.14", hits: 5, isTracker: true, firstSeen: nil, lastSeen: nil, context: nil, classifiedAsIP: true)
+        if DomainClassifier.category(for: ipRecord) != .other {
+            print("FAIL: an IP address record should be Other")
+            failures += 1
+        }
+        let categoryRecords = [
+            DomainRecord(domain: "www.apple.com", hits: 50, isTracker: false, firstSeen: nil, lastSeen: nil, context: nil),
+            DomainRecord(domain: "api.doubleclick.net", hits: 10, isTracker: false, firstSeen: nil, lastSeen: nil, context: nil),
+            DomainRecord(domain: "graph.facebook.com", hits: 30, isTracker: false, firstSeen: nil, lastSeen: nil, context: nil),
+            DomainRecord(domain: "www.google-analytics.com", hits: 20, isTracker: true, firstSeen: nil, lastSeen: nil, context: nil)
+        ]
+        let order = DomainClassifier.sorted(categoryRecords).map { "\(DomainClassifier.category(for: $0).title):\($0.domain)" }
+        print("  sorted: \(order.joined(separator: " | "))")
+        if order != ["Ads:api.doubleclick.net", "Trackers:www.google-analytics.com", "Social:graph.facebook.com", "Other:www.apple.com"] {
+            print("FAIL: sorted did not order domains by category")
+            failures += 1
+        }
+        if DomainClassifier.sorted(categoryRecords, in: .ads).map { $0.domain } != ["api.doubleclick.net"] {
+            print("FAIL: category filter did not keep only Ads domains")
+            failures += 1
+        }
+        let catCounts = DomainClassifier.counts(for: categoryRecords)
+        if catCounts.map({ $0.category }) != [.ads, .trackers, .social, .other] || catCounts.map({ $0.count }) != [1, 1, 1, 1] {
+            print("FAIL: counts did not count each category once")
+            failures += 1
+        }
+        if DomainClassifier.dominantCategory(for: [categoryRecords[0], categoryRecords[0]]) != .other {
+            print("FAIL: dominantCategory did not pick the category with most hits")
+            failures += 1
+        }
+
         // Launch log helper: Settings shows only the last few lines.
         let logTail = LaunchLog.lastLines("a\nb\nc\nd\n", count: 2)
         print("File: launch log")
