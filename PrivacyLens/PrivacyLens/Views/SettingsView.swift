@@ -56,6 +56,17 @@ struct SettingsView: View {
                 }
             }
 
+            Section("Diagnostics") {
+                Text("The app writes its last start steps to \(LaunchLog.fileName) in On My iPhone > PrivacyLens. Send this file if the app closes on its own.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                let recent = LaunchLog.lastLines(LaunchLog.readText(), count: 8)
+                Text(recent.isEmpty ? "No log lines yet." : recent)
+                    .font(.caption2.monospaced())
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+            }
+
             Section {
                 Text("MIT License. Made for Frank.")
                     .font(.caption)

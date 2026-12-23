@@ -3,7 +3,6 @@ import SwiftUI
 struct ContentView: View {
     @EnvironmentObject var store: ReportStore
     @Environment(\.scenePhase) private var scenePhase
-    @StateObject private var copyCenter = CopyCenter()
     @State private var selection = 0
 
     var body: some View {
@@ -24,11 +23,16 @@ struct ContentView: View {
                 .tabItem { Label("More", systemImage: "ellipsis.circle") }
                 .tag(4)
         }
-        .onAppear { store.importPendingSharedFiles() }
+        .onAppear {
+            LaunchLog.write("Main screen shown")
+            store.importPendingSharedFiles()
+        }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { store.importPendingSharedFiles() }
         }
-        .environmentObject(copyCenter)
+        .onChange(of: selection) { _, tab in
+            LaunchLog.write("Tab \(tab) shown")
+        }
         .overlay(alignment: .bottom) { CopyToast() }
     }
 }

@@ -118,6 +118,19 @@ enum ParserCheck {
             failures += 1
         }
 
+        // Launch log helper: Settings shows only the last few lines.
+        let logTail = LaunchLog.lastLines("a\nb\nc\nd\n", count: 2)
+        print("File: launch log")
+        print("  lastLines: \(logTail.replacingOccurrences(of: "\n", with: " | "))")
+        if logTail != "c\nd" {
+            print("FAIL: lastLines did not return the last lines of the log")
+            failures += 1
+        }
+        if LaunchLog.lastLines("", count: 3) != "" || LaunchLog.lastLines("a\nb", count: 0) != "" {
+            print("FAIL: lastLines of an empty log or zero count is not empty")
+            failures += 1
+        }
+
         if failures > 0 {
             print("ParserCheck FAILED (\(failures) problem(s))")
             exit(1)
