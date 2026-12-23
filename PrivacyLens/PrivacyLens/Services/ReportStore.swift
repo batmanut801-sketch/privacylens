@@ -27,13 +27,13 @@ struct ImportSummary: Identifiable, Equatable {
 /// Builds the failure text with real numbers so a report file that does not import can be diagnosed.
 func emptyReportMessage(name: String, parsed: ParsedReport, bytes: Int) -> String {
     var lines: [String] = []
-    lines.append("No usable records were found in “\(name)”.")
+    lines.append("No usable records were found in “\(name)”.”".replacingOccurrences(of: "”.”", with: "”"))
     lines.append("")
     lines.append("Lines read: \(parsed.totalLines)")
     lines.append("Lines parsed: \(parsed.parsedLines)")
     lines.append("Lines skipped: \(parsed.skippedLines)")
     lines.append("Unknown record types ignored: \(parsed.ignoredLines)")
-    lines.append("File size: \(ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file))")
+    lines.append("File size: \(ImportSupport.byteText(bytes))")
     if let problem = parsed.firstLineError { lines.append("First problem: \(problem)") }
     if let preview = parsed.firstLinePreview { lines.append("First line starts with: \(preview)") }
     lines.append("")
@@ -59,6 +59,7 @@ final class ReportStore: ObservableObject {
 
     private var queue: [ImportJob] = []
     private var isImporting = false
+    private var deferredAlert: String?
 
     // MARK: Storage
 
@@ -72,6 +73,13 @@ final class ReportStore: ObservableObject {
 
     static let reportsDirectory: URL = {
         let dir = baseDirectory.appendingPathComponent("Reports", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }()
+
+    /// Copies of the imported report files, kept inside the app so reports still open later.
+    static let sourcesDirectory: URL = {
+        let dir = baseDirectory.appendingPathComponent("Sources", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
     }()
@@ -136,12 +144,14 @@ final class ReportStore: ObservableObject {
     func delete(_ report: PrivacyReport) {
         reports.removeAll { $0.id == report.id }
         try? FileManager.default.removeItem(at: Self.reportsDirectory.appendingPathComponent("\(report.id.uuidString).json"))
+        try? FileManager.default.removeItem(at: Self.sourcesDirectory.appendingPathComponent("\(report.id.uuidString).ndjson"))
         if selectedReportId == report.id { selectedReportId = nil }
     }
 
     func deleteAllReportsAndMarks() {
         for report in reports {
             try? FileManager.default.removeItem(at: Self.reportsDirectory.appendingPathComponent("\(report.id.uuidString).json"))
+            try? FileManager.default.removeItem(at: Self.sourcesDirectory.appendingPathComponent("\(report.id.uuidString).ndjson"))
         }
         reports = []
         selectedReportId = nil
@@ -153,30 +163,34 @@ final class ReportStore: ObservableObject {
 
     /// Stages a picked (or shared, or app-folder) file right away, on the main thread, while the
     /// security-scoped access from the file picker is still held. The copy is parsed in the background.
-    func importFile(url: URL, name: String? = nil, deleteAfterRead: Bool = false, needsSecurityScope: Bool = true) {
+    /// Works for files from any location: On My iPhone folders, iCloud Drive, other apps' folders.
+    func importFile(
+        url: URL,
+        name: String? = nil,
+        deleteAfterRead: Bool = false,
+        needsSecurityScope: Bool = true,
+        deferAlert: Bool = false
+    ) {
         let displayName = name ?? url.deletingPathExtension().lastPathComponent
+
+        if ImportSupport.isDirectory(url) {
+            reportProblem("“\(displayName)” is a folder. Open the folder in Files and pick the report file inside it.", deferAlert: deferAlert)
+            return
+        }
+
         let scoped = needsSecurityScope ? url.startAccessingSecurityScopedResource() : false
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
 
         var data: Data?
-        var firstError: Error?
-        for _ in 0..<2 {
-            do {
-                data = try Self.readData(from: url)
-                break
-            } catch {
-                if firstError == nil { firstError = error }
-            }
+        var readError: Error?
+        do {
+            data = try Self.readData(from: url)
+        } catch {
+            readError = error
         }
         guard let data else {
-            let ns = firstError as NSError?
-            let detail: String
-            if let ns {
-                detail = "\(ns.localizedDescription) (\(ns.domain) \(ns.code))"
-            } else {
-                detail = "Unknown error"
-            }
-            alertMessage = "Could not read “\(displayName)”.\n\nReason: \(detail)\n\nTry again. Or copy the file to On My iPhone > PrivacyLens in the Files app, then use Import from PrivacyLens folder."
+            let detail = readError.map { ImportSupport.errorDetail($0) } ?? "Unknown error"
+            reportProblem("Could not read “\(displayName)”.\n\nReason: \(detail)\n\nTry again. Or copy the file to On My iPhone > PrivacyLens in the Files app, then use Import from PrivacyLens folder.", deferAlert: deferAlert)
             return
         }
 
@@ -184,8 +198,7 @@ final class ReportStore: ObservableObject {
         do {
             try data.write(to: stagedURL, options: .atomic)
         } catch {
-            let ns = error as NSError
-            alertMessage = "Could not make a working copy of “\(displayName)”.\n\nReason: \(ns.localizedDescription) (\(ns.domain) \(ns.code))\n\nCheck free space on this iPhone and try again."
+            reportProblem("Could not make a working copy of “\(displayName)”.\n\nReason: \(ImportSupport.errorDetail(error))\n\nCheck free space on this iPhone and try again.", deferAlert: deferAlert)
             return
         }
         if deleteAfterRead { ShareInbox.remove(url) }
@@ -194,14 +207,54 @@ final class ReportStore: ObservableObject {
         startNextIfNeeded()
     }
 
-    /// Reads a file with file coordination first (works for iCloud Drive and Files providers),
-    /// then falls back to a plain read.
+    private func reportProblem(_ message: String, deferAlert: Bool) {
+        if deferAlert {
+            deferredAlert = message
+        } else {
+            alertMessage = message
+        }
+    }
+
+    /// Shows a problem found while the picker was still on screen, after the picker closes.
+    func flushDeferredAlert() {
+        if let message = deferredAlert {
+            deferredAlert = nil
+            alertMessage = message
+        }
+    }
+
+    /// Reads a file from any location. Tries a plain read first, then file coordination
+    /// (needed for some Files providers), then asks iCloud to download the item and tries again.
+    /// Throws the real error when every way fails.
     private static func readData(from url: URL) throws -> Data {
+        var errors: [Error] = []
+
+        do { return try Data(contentsOf: url) } catch { errors.append(error) }
+
+        do { return try coordinatedRead(from: url) } catch { errors.append(error) }
+
+        if isUbiquitous(url) {
+            try? FileManager.default.startDownloadingUbiquitousItem(at: url)
+            if waitForDownload(url, timeout: 20) {
+                do { return try coordinatedRead(from: url) } catch { errors.append(error) }
+                do { return try Data(contentsOf: url) } catch { errors.append(error) }
+            }
+        }
+
+        if let first = errors.first { throw first }
+        throw NSError(
+            domain: "PrivacyLens",
+            code: -1,
+            userInfo: [NSLocalizedDescriptionKey: "The file could not be read."]
+        )
+    }
+
+    private static func coordinatedRead(from url: URL) throws -> Data {
         var coordinatedData: Data?
         var innerError: Error?
         var coordinationError: NSError?
         let coordinator = NSFileCoordinator()
-        coordinator.coordinate(readingItemAt: url, options: [], error: &coordinationError) { readURL in
+        coordinator.coordinate(readingItemAt: url, options: [.withoutChanges], error: &coordinationError) { readURL in
             do {
                 coordinatedData = try Data(contentsOf: readURL)
             } catch {
@@ -211,7 +264,29 @@ final class ReportStore: ObservableObject {
         if let coordinatedData { return coordinatedData }
         if let innerError { throw innerError }
         if let coordinationError { throw coordinationError }
-        return try Data(contentsOf: url)
+        throw NSError(
+            domain: "PrivacyLens",
+            code: -2,
+            userInfo: [NSLocalizedDescriptionKey: "The file could not be read."]
+        )
+    }
+
+    private static func isUbiquitous(_ url: URL) -> Bool {
+        let values = try? url.resourceValues(forKeys: [.isUbiquitousItemKey])
+        return values?.isUbiquitousItem == true
+    }
+
+    /// Waits up to `timeout` seconds for an iCloud item to finish downloading. Returns true when it is current.
+    private static func waitForDownload(_ url: URL, timeout: TimeInterval) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            let values = try? url.resourceValues(forKeys: [.ubiquitousItemDownloadingStatusKey])
+            if let status = values?.ubiquitousItemDownloadingStatus, status == .current {
+                return true
+            }
+            Thread.sleep(forTimeInterval: 0.4)
+        }
+        return false
     }
 
     /// Reports shared into PrivacyLens through the Share extension.
@@ -244,7 +319,10 @@ final class ReportStore: ObservableObject {
         importStatus = "Reading “\(job.name)”…"
 
         Task.detached(priority: .userInitiated) { [weak self] in
-            defer { try? FileManager.default.removeItem(at: job.stagedURL) }
+            var keptSourceCopy = false
+            defer {
+                if !keptSourceCopy { try? FileManager.default.removeItem(at: job.stagedURL) }
+            }
 
             var data: Data?
             var readError: Error?
@@ -257,8 +335,7 @@ final class ReportStore: ObservableObject {
                 }
             }
             guard let data else {
-                let ns = readError as NSError?
-                let detail = ns.map { "\($0.localizedDescription) (\($0.domain) \($0.code))" } ?? "Unknown error"
+                let detail = readError.map { ImportSupport.errorDetail($0) } ?? "Unknown error"
                 await self?.finishFailure("Could not read the working copy of “\(job.name)”.\n\nReason: \(detail)")
                 return
             }
@@ -302,10 +379,23 @@ final class ReportStore: ObservableObject {
                 let encoded = try JSONEncoder().encode(report)
                 let destination = Self.reportsDirectory.appendingPathComponent("\(report.id.uuidString).json")
                 try encoded.write(to: destination, options: .atomic)
+
+                // Keep a copy of the report file inside the app, so the report still opens later
+                // even when the original file is outside the app or is removed from Files.
+                let source = Self.sourcesDirectory.appendingPathComponent("\(report.id.uuidString).ndjson")
+                try? FileManager.default.removeItem(at: source)
+                do {
+                    try FileManager.default.moveItem(at: job.stagedURL, to: source)
+                    keptSourceCopy = true
+                } catch {
+                    if (try? data.write(to: source, options: .atomic)) != nil {
+                        keptSourceCopy = true
+                    }
+                }
+
                 await self?.finishSuccess(report, bytes: data.count)
             } catch {
-                let ns = error as NSError
-                await self?.finishFailure("Could not save the summary for “\(job.name)”.\n\nReason: \(ns.localizedDescription) (\(ns.domain) \(ns.code))")
+                await self?.finishFailure("Could not save the summary for “\(job.name)”.\n\nReason: \(ImportSupport.errorDetail(error))")
             }
         }
     }
