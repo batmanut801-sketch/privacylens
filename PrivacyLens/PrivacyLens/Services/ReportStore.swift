@@ -8,6 +8,39 @@ struct AppMark: Codable, Hashable {
     var updatedAt: Date
 }
 
+/// Small result of the last import, shown on the Reports screen.
+struct ImportSummary: Identifiable, Equatable {
+    let id = UUID()
+    var name: String
+    var apps: Int
+    var sensors: Int
+    var domains: Int
+    var trackingDomains: Int
+    var records: Int
+    var linesRead: Int
+    var skipped: Int
+    var ignored: Int
+    var bytes: Int
+    var finishedAt: Date
+}
+
+/// Builds the failure text with real numbers so a report file that does not import can be diagnosed.
+func emptyReportMessage(name: String, parsed: ParsedReport, bytes: Int) -> String {
+    var lines: [String] = []
+    lines.append("No usable records were found in “\(name)”.”".replacingOccurrences(of: "”.”", with: "”."))
+    lines.append("")
+    lines.append("Lines read: \(parsed.totalLines)")
+    lines.append("Lines parsed: \(parsed.parsedLines)")
+    lines.append("Lines skipped: \(parsed.skippedLines)")
+    lines.append("Unknown record types ignored: \(parsed.ignoredLines)")
+    lines.append("File size: \(ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file))")
+    if let problem = parsed.firstLineError { lines.append("First problem: \(problem)") }
+    if let preview = parsed.firstLinePreview { lines.append("First line starts with: \(preview)") }
+    lines.append("")
+    lines.append("Check that this is Apple's App Privacy Report export (.ndjson).")
+    return lines.joined(separator: "\n")
+}
+
 @MainActor
 final class ReportStore: ObservableObject {
     @Published var reports: [PrivacyReport] = []
@@ -16,12 +49,12 @@ final class ReportStore: ObservableObject {
     @Published var importProgress: Double? = nil
     @Published var importStatus: String = ""
     @Published var alertMessage: String? = nil
+    @Published var lastImport: ImportSummary? = nil
 
     private struct ImportJob {
-        let url: URL
+        let stagedURL: URL
         let name: String
-        let deleteAfterRead: Bool
-        let needsSecurityScope: Bool
+        let bytes: Int
     }
 
     private var queue: [ImportJob] = []
@@ -39,6 +72,13 @@ final class ReportStore: ObservableObject {
 
     static let reportsDirectory: URL = {
         let dir = baseDirectory.appendingPathComponent("Reports", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }()
+
+    /// Temporary working copies of picked files, inside the app's own temp folder.
+    static let stagingDirectory: URL = {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("ImportStaging", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
     }()
@@ -111,15 +151,67 @@ final class ReportStore: ObservableObject {
 
     // MARK: Import
 
+    /// Stages a picked (or shared, or app-folder) file right away, on the main thread, while the
+    /// security-scoped access from the file picker is still held. The copy is parsed in the background.
     func importFile(url: URL, name: String? = nil, deleteAfterRead: Bool = false, needsSecurityScope: Bool = true) {
-        let job = ImportJob(
-            url: url,
-            name: name ?? url.deletingPathExtension().lastPathComponent,
-            deleteAfterRead: deleteAfterRead,
-            needsSecurityScope: needsSecurityScope
-        )
-        queue.append(job)
+        let displayName = name ?? url.deletingPathExtension().lastPathComponent
+        let scoped = needsSecurityScope ? url.startAccessingSecurityScopedResource() : false
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+
+        var data: Data?
+        var firstError: Error?
+        for _ in 0..<2 {
+            do {
+                data = try Self.readData(from: url)
+                break
+            } catch {
+                if firstError == nil { firstError = error }
+            }
+        }
+        guard let data else {
+            let ns = firstError as NSError?
+            let detail: String
+            if let ns {
+                detail = "\(ns.localizedDescription) (\(ns.domain) \(ns.code))"
+            } else {
+                detail = "Unknown error"
+            }
+            alertMessage = "Could not read “\(displayName)”.\n\nReason: \(detail)\n\nTry again. Or copy the file to On My iPhone > PrivacyLens in the Files app, then use Import from PrivacyLens folder."
+            return
+        }
+
+        let stagedURL = Self.stagingDirectory.appendingPathComponent(UUID().uuidString + ".ndjson")
+        do {
+            try data.write(to: stagedURL, options: .atomic)
+        } catch {
+            let ns = error as NSError
+            alertMessage = "Could not make a working copy of “\(displayName)”.\n\nReason: \(ns.localizedDescription) (\(ns.domain) \(ns.code))\n\nCheck free space on this iPhone and try again."
+            return
+        }
+        if deleteAfterRead { ShareInbox.remove(url) }
+
+        queue.append(ImportJob(stagedURL: stagedURL, name: displayName, bytes: data.count))
         startNextIfNeeded()
+    }
+
+    /// Reads a file with file coordination first (works for iCloud Drive and Files providers),
+    /// then falls back to a plain read.
+    private static func readData(from url: URL) throws -> Data {
+        var coordinatedData: Data?
+        var innerError: Error?
+        var coordinationError: NSError?
+        let coordinator = NSFileCoordinator()
+        coordinator.coordinate(readingItemAt: url, options: [], error: &coordinationError) { readURL in
+            do {
+                coordinatedData = try Data(contentsOf: readURL)
+            } catch {
+                innerError = error
+            }
+        }
+        if let coordinatedData { return coordinatedData }
+        if let innerError { throw innerError }
+        if let coordinationError { throw coordinationError }
+        return try Data(contentsOf: url)
     }
 
     /// Reports shared into PrivacyLens through the Share extension.
@@ -135,15 +227,13 @@ final class ReportStore: ObservableObject {
         }
     }
 
-    /// Files dropped into the PrivacyLens folder in the Files app (the app's Documents folder).
+    /// All files dropped into the PrivacyLens folder in the Files app (the app's Documents folder).
+    /// No extension filter: the parser checks the content and reports what it found.
     func filesInAppFolder() -> [URL] {
         let fm = FileManager.default
         guard let docs = fm.urls(for: .documentDirectory, in: .userDomainMask).first else { return [] }
         let files = (try? fm.contentsOfDirectory(at: docs, includingPropertiesForKeys: [.fileSizeKey], options: [.skipsHiddenFiles])) ?? []
-        let allowed: Set<String> = ["ndjson", "jsonl", "json", "txt"]
-        return files
-            .filter { allowed.contains($0.pathExtension.lowercased()) }
-            .sorted { $0.lastPathComponent.localizedCaseInsensitiveCompare($1.lastPathComponent) == .orderedAscending }
+        return files.sorted { $0.lastPathComponent.localizedCaseInsensitiveCompare($1.lastPathComponent) == .orderedAscending }
     }
 
     private func startNextIfNeeded() {
@@ -151,19 +241,29 @@ final class ReportStore: ObservableObject {
         let job = queue.removeFirst()
         isImporting = true
         importProgress = 0
-        importStatus = "Reading \(job.name)…"
+        importStatus = "Reading “\(job.name)”…"
 
         Task.detached(priority: .userInitiated) { [weak self] in
-            let scoped = job.needsSecurityScope ? job.url.startAccessingSecurityScopedResource() : false
-            defer { if scoped { job.url.stopAccessingSecurityScopedResource() } }
+            defer { try? FileManager.default.removeItem(at: job.stagedURL) }
 
-            guard let data = try? Data(contentsOf: job.url) else {
-                await self?.finishFailure("Could not read \(job.name).")
+            var data: Data?
+            var readError: Error?
+            for _ in 0..<2 {
+                do {
+                    data = try Data(contentsOf: job.stagedURL)
+                    break
+                } catch {
+                    if readError == nil { readError = error }
+                }
+            }
+            guard let data else {
+                let ns = readError as NSError?
+                let detail = ns.map { "\($0.localizedDescription) (\($0.domain) \($0.code))" } ?? "Unknown error"
+                await self?.finishFailure("Could not read the working copy of “\(job.name)”.\n\nReason: \(detail)")
                 return
             }
-            if job.deleteAfterRead { ShareInbox.remove(job.url) }
 
-            let sizeKB = data.count / 1024
+            let sizeKB = max(1, data.count / 1024)
             await MainActor.run {
                 self?.importStatus = "Parsing \(sizeKB) KB on this iPhone…"
                 self?.importProgress = 0.02
@@ -181,7 +281,7 @@ final class ReportStore: ObservableObject {
             }
 
             guard !parsed.apps.isEmpty else {
-                await self?.finishFailure("No usable records were found in \(job.name). Check that it is an App Privacy Report .ndjson file.")
+                await self?.finishFailure(emptyReportMessage(name: job.name, parsed: parsed, bytes: data.count))
                 return
             }
 
@@ -202,16 +302,30 @@ final class ReportStore: ObservableObject {
                 let encoded = try JSONEncoder().encode(report)
                 let destination = Self.reportsDirectory.appendingPathComponent("\(report.id.uuidString).json")
                 try encoded.write(to: destination, options: .atomic)
-                await self?.finishSuccess(report)
+                await self?.finishSuccess(report, bytes: data.count)
             } catch {
-                await self?.finishFailure("Could not save the summary for \(job.name).")
+                let ns = error as NSError
+                await self?.finishFailure("Could not save the summary for “\(job.name)”.\n\nReason: \(ns.localizedDescription) (\(ns.domain) \(ns.code))")
             }
         }
     }
 
-    private func finishSuccess(_ report: PrivacyReport) {
+    private func finishSuccess(_ report: PrivacyReport, bytes: Int) {
         reports.append(report)
         reports.sort { $0.importedAt < $1.importedAt }
+        lastImport = ImportSummary(
+            name: report.name,
+            apps: report.apps.count,
+            sensors: report.apps.reduce(0) { $0 + $1.sensorEvents.count },
+            domains: report.uniqueDomains.count,
+            trackingDomains: report.trackingDomains.count,
+            records: report.parsedLines,
+            linesRead: report.totalLines,
+            skipped: report.skippedLines,
+            ignored: report.ignoredLines,
+            bytes: bytes,
+            finishedAt: Date()
+        )
         importProgress = nil
         importStatus = ""
         isImporting = false
