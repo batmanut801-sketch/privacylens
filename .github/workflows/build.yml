@@ -1,0 +1,109 @@
+name: Build unsigned IPA
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: privacylens-ipa-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Show Xcode version
+        run: xcodebuild -version
+
+      - name: Generate app icon
+        run: python3 samples/make_icon.py PrivacyLens/PrivacyLens/Assets.xcassets/AppIcon.appiconset/AppIcon.png
+
+      - name: Archive app
+        working-directory: PrivacyLens
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project PrivacyLens.xcodeproj \
+            -scheme PrivacyLens \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -archivePath build/PrivacyLens.xcarchive \
+            -derivedDataPath build/DerivedData \
+            MARKETING_VERSION="1.0.${{ github.run_number }}" \
+            CURRENT_PROJECT_VERSION="${{ github.run_number }}" \
+            TARGETED_DEVICE_FAMILY="1" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            AD_HOC_CODE_SIGNING_ALLOWED=NO \
+            archive 2>&1 | tee xcodebuild.log | tail -80
+
+      - name: Show build result
+        if: always()
+        working-directory: PrivacyLens
+        run: |
+          grep -n -E "error:|BUILD FAILED|ARCHIVE FAILED|ARCHIVE SUCCEEDED" xcodebuild.log | head -80 || echo "no matching lines"
+
+      - name: Package unsigned IPA
+        run: |
+          set -euo pipefail
+          APP="PrivacyLens/build/PrivacyLens.xcarchive/Products/Applications/PrivacyLens.app"
+          if [ ! -d "$APP" ]; then
+            echo "App not found at $APP"
+            find PrivacyLens/build -maxdepth 5 -name "*.app" -o -name "*.xcarchive" || true
+            exit 1
+          fi
+          if [ ! -d "$APP/PlugIns/ShareExtension.appex" ]; then
+            echo "Share extension is missing from the archive"
+            exit 1
+          fi
+          rm -rf Payload PrivacyLens.ipa
+          mkdir -p Payload
+          cp -R "$APP" Payload/
+          zip -qry PrivacyLens.ipa Payload/
+          echo "Bundle id:"
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist"
+          echo "App version:"
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Info.plist"
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP/Info.plist"
+          echo "IPA contents:"
+          unzip -l PrivacyLens.ipa | head -30
+          echo "Binary architecture:"
+          file "Payload/PrivacyLens.app/PrivacyLens"
+          lipo -archs "Payload/PrivacyLens.app/PrivacyLens" || true
+          ls -lh PrivacyLens.ipa
+
+      - name: Verify unsigned IPA
+        run: |
+          set -euo pipefail
+          rm -rf verify && mkdir verify && cd verify
+          unzip -q ../PrivacyLens.ipa
+          test -f Payload/PrivacyLens.app/Info.plist
+          test -f Payload/PrivacyLens.app/PrivacyLens
+          test -f Payload/PrivacyLens.app/PlugIns/ShareExtension.appex/Info.plist
+          BUNDLE_ID=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' Payload/PrivacyLens.app/Info.plist)
+          echo "Found bundle id: $BUNDLE_ID"
+          test "$BUNDLE_ID" = "com.frankie.privacylens"
+          echo "IPA is valid and unsigned."
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: PrivacyLens-ipa
+          path: PrivacyLens.ipa
+          if-no-files-found: error
+
+      - name: Publish release
+        if: success()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="ipa-${{ github.run_number }}"
+          gh release create "$TAG" PrivacyLens.ipa \
+            --title "PrivacyLens $TAG" \
+            --notes "Unsigned PrivacyLens IPA (arm64, iOS 17+), version 1.0.${{ github.run_number }} (build ${{ github.run_number }}), bundle id com.frankie.privacylens, with the PrivacyLens Share extension, from run ${{ github.run_id }}."
