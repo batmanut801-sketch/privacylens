@@ -22,6 +22,7 @@ struct AppDiff: Identifiable, Hashable {
 
     var id: String { bundleId }
     var displayName: String { BundleNames.name(for: bundleId) }
+    var isKnownApp: Bool { BundleNames.isKnown(bundleId) }
 
     var isFlagged: Bool {
         !newCategories.isEmpty || !newDomains.isEmpty || !newTrackerDomains.isEmpty || spike
