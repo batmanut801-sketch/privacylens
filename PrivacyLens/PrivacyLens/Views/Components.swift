@@ -156,6 +156,7 @@ final class CopyCenter: ObservableObject {
 
     func copy(_ text: String, confirmation: String = "Copied domain") {
         UIPasteboard.general.string = text
+        LaunchLog.write("Copy: \(confirmation)")
         DispatchQueue.main.async {
             withAnimation(.easeInOut(duration: 0.2)) { self.message = confirmation }
             self.hideWorkItem?.cancel()
