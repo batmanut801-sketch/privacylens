@@ -22,8 +22,22 @@ struct DomainRecord: Codable, Hashable, Identifiable {
     var context: String?
     var urls: [String] = []
     var ipAddresses: [String] = []
+    /// Hits from records with initiatedType "NonAppInitiated" (background or non-app contacts).
+    var nonAppHits: Int? = nil
+    /// True when the export marked this record with domainClassification 2 (IP address).
+    var classifiedAsIP: Bool? = nil
 
     var id: String { domain }
+
+    /// True for a bare IPv6 or IPv4 address, or when the export classified the record as an IP address.
+    var isIPAddress: Bool {
+        if let classifiedAsIP { return classifiedAsIP }
+        if domain.contains(":") { return true }
+        let parts = domain.split(separator: ".", omittingEmptySubsequences: false)
+        return parts.count == 4 && parts.allSatisfy { Int($0) != nil }
+    }
+
+    var nonAppHitCount: Int { nonAppHits ?? 0 }
 }
 
 struct AppRecord: Codable, Hashable, Identifiable {
@@ -198,6 +212,7 @@ enum BundleNames {
         "com.apple.mobilesms": "Messages",
         "com.apple.mobilecal": "Calendar",
         "com.apple.photos": "Photos",
+        "com.apple.mobileslideshow": "Photos",
         "com.apple.camera": "Camera",
         "com.apple.maps": "Maps",
         "com.apple.music": "Music",
@@ -237,7 +252,8 @@ enum BundleNames {
         "com.apple.mobiletimer": "Clock",
         "com.apple.accessibility": "Accessibility",
         "com.apple.sharebear": "Shared with You",
-        "com.apple.mobileme": "iCloud"
+        "com.apple.mobileme": "iCloud",
+        "com.apple.books": "Books"
     ]
 
     static func name(for bundleId: String) -> String {

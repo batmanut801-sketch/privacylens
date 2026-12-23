@@ -22,6 +22,27 @@ jobs:
       - name: Generate app icon
         run: python3 samples/make_icon.py PrivacyLens/PrivacyLens/Assets.xcassets/AppIcon.appiconset/AppIcon.png
 
+      - name: Generate real-v4 sample
+        run: python3 samples/make_real_v4.py
+
+      - name: Add generated sample to repo if missing
+        run: |
+          git add samples/real-v4.ndjson
+          if ! git diff --cached --quiet; then
+            git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -m "Add generated real-v4 sample"
+            git push
+          fi
+
+      - name: Check parser with sample files
+        run: |
+          set -o pipefail
+          swiftc -O \
+            PrivacyLens/PrivacyLens/Models/Models.swift \
+            PrivacyLens/PrivacyLens/Engine/NDJSONParser.swift \
+            samples/ParserCheck.swift \
+            -o /tmp/parsercheck
+          /tmp/parsercheck samples/real-v4.ndjson samples/sample.ndjson
+
       - name: Archive app
         working-directory: PrivacyLens
         run: |
