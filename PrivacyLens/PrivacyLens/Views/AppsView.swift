@@ -24,16 +24,23 @@ struct AppsView: View {
     /// Apps that contact a domain in the chosen category, sorted by hits in that category.
     private func filterByCategory(_ input: [AppRecord], category: DomainCategory?) -> [AppRecord] {
         guard let category else { return input }
-        return input
-            .map { app in
-                (app: app, count: app.domains.filter { DomainClassifier.category(for: $0) == category }.count,
-                 hits: app.domains.filter { DomainClassifier.category(for: $0) == category }.reduce(0) { $0 + $1.hits })
+        var rows: [(app: AppRecord, hits: Int)] = []
+        for app in input {
+            var hits = 0
+            var count = 0
+            for record in app.domains where DomainClassifier.category(for: record) == category {
+                count += 1
+                hits += record.hits
             }
-            .filter { $0.count > 0 }
-            .sorted { a, b in
-                a.hits != b.hits ? a.hits > b.hits : a.app.bundleId < b.app.bundleId
+            if count > 0 {
+                rows.append((app: app, hits: hits))
             }
-            .map { $0.app }
+        }
+        rows.sort { a, b in
+            if a.hits != b.hits { return a.hits > b.hits }
+            return a.app.bundleId < b.app.bundleId
+        }
+        return rows.map { $0.app }
     }
 
     var body: some View {

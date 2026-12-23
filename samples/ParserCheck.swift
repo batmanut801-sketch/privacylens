@@ -165,7 +165,7 @@ enum ParserCheck {
             print("FAIL: sorted did not order domains by category")
             failures += 1
         }
-        if DomainClassifier.sorted(categoryRecords, in: .ads).map { $0.domain } != ["api.doubleclick.net"] {
+        if DomainClassifier.sorted(categoryRecords, in: .ads).map({ $0.domain }) != ["api.doubleclick.net"] {
             print("FAIL: category filter did not keep only Ads domains")
             failures += 1
         }
