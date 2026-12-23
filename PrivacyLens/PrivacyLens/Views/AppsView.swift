@@ -21,6 +21,17 @@ struct AppsView: View {
         }
     }
 
+    /// Number of apps that contact at least one domain in each category, for the filter chips.
+    private func categoryCounts(_ input: [AppRecord]) -> [DomainCategory: Int] {
+        var totals: [DomainCategory: Int] = [:]
+        for app in input {
+            var seen = Set<DomainCategory>()
+            for record in app.domains { seen.insert(DomainClassifier.category(for: record)) }
+            for category in seen { totals[category, default: 0] += 1 }
+        }
+        return totals
+    }
+
     /// Apps that contact a domain in the chosen category, sorted by hits in that category.
     private func filterByCategory(_ input: [AppRecord], category: DomainCategory?) -> [AppRecord] {
         guard let category else { return input }
@@ -64,13 +75,13 @@ struct AppsView: View {
                     }
                 }
                 Section {
-                    Picker("Category", selection: $categoryFilter) {
-                        Text("All").tag(DomainCategory?.none)
-                        ForEach(DomainCategory.allCases, id: \.self) { category in
-                            Text(category.title).tag(Optional(category))
-                        }
-                    }
-                    .pickerStyle(.segmented)
+                    DomainCategoryFilterBar(
+                        selection: $categoryFilter,
+                        counts: categoryCounts(allApps),
+                        total: allApps.count
+                    )
+                } footer: {
+                    Text(DomainCategory.inferenceNote)
                 }
                 if shownApps.isEmpty {
                     Section {
@@ -130,11 +141,7 @@ struct AppRow: View {
             }
             let domainCategories = DomainClassifier.counts(for: app.domains)
             if !domainCategories.isEmpty {
-                HStack(spacing: 6) {
-                    ForEach(domainCategories) { item in
-                        DomainCategoryBadge(category: item.category, count: item.count)
-                    }
-                }
+                DomainCategoryBadgeGrid(items: domainCategories)
             }
             HStack(spacing: 12) {
                 Label("\(app.domains.count) domains", systemImage: "globe")
@@ -189,11 +196,7 @@ struct AppDetailView: View {
                 }
                 .padding(.vertical, 4)
                 if !summary.isEmpty {
-                    HStack(spacing: 6) {
-                        ForEach(summary) { item in
-                            DomainCategoryBadge(category: item.category, count: item.count)
-                        }
-                    }
+                    DomainCategoryBadgeGrid(items: summary)
                 }
             }
 
@@ -218,12 +221,14 @@ struct AppDetailView: View {
                     Text("By category").tag(1)
                 }
                 .pickerStyle(.segmented)
-                Picker("Category", selection: $categoryFilter) {
-                    Text("All categories").tag(DomainCategory?.none)
-                    ForEach(DomainCategory.allCases, id: \.self) { category in
-                        Text(category.title).tag(Optional(category))
-                    }
-                }
+                DomainCategoryFilterBar(
+                    selection: $categoryFilter,
+                    counts: DomainClassifier.countMap(for: app.domains),
+                    total: app.domains.count
+                )
+                Text(DomainCategory.inferenceNote)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
             } header: {
                 HStack(spacing: 8) {
                     Text("Domains")

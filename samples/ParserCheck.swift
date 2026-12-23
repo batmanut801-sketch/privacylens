@@ -118,31 +118,41 @@ enum ParserCheck {
             failures += 1
         }
 
-        // Domain categories: local rules label ads, trackers and social domains.
-        let adChecks = [
+        // Domain categories: local rules label finer tracker types from the domain name only.
+        let categoryChecks = [
             ("api.doubleclick.net", DomainCategory.ads),
             ("ads.google.com", DomainCategory.ads),
             ("applovin.com", DomainCategory.ads),
-            ("www.google-analytics.com", DomainCategory.trackers),
-            ("api.appsflyer.com", DomainCategory.trackers),
+            ("api.appsflyer.com", DomainCategory.attribution),
+            ("adjust.com", DomainCategory.attribution),
+            ("branch.io", DomainCategory.attribution),
+            ("kochava.com", DomainCategory.attribution),
+            ("voluum.com", DomainCategory.affiliate),
+            ("redtrack.io", DomainCategory.affiliate),
+            ("hasoffers.com", DomainCategory.affiliate),
+            ("www.google-analytics.com", DomainCategory.analytics),
+            ("api.mixpanel.com", DomainCategory.analytics),
+            ("api.app-measurement.com", DomainCategory.analytics),
+            ("api.crashlytics.com", DomainCategory.crash),
+            ("sentry.io", DomainCategory.crash),
+            ("bugsnag.com", DomainCategory.crash),
             ("graph.facebook.com", DomainCategory.social),
             ("api.whatsapp.net", DomainCategory.social),
+            ("cdn.cloudflare.com", DomainCategory.content),
+            ("cdn.kisskh.co", DomainCategory.content),
+            ("static.example.com", DomainCategory.content),
             ("www.apple.com", DomainCategory.other),
             ("142.250.72.14", DomainCategory.other),
             ("2001:4860:4860::8888", DomainCategory.other)
         ]
         print("File: domain categories")
-        for (domain, expected) in adChecks {
+        for (domain, expected) in categoryChecks {
             let got = DomainClassifier.category(forDomain: domain)
             print("  \(domain) -> \(got.title)")
             if got != expected {
                 print("FAIL: \(domain) should be \(expected.title), got \(got.title)")
                 failures += 1
             }
-        }
-        if DomainClassifier.category(forDomain: "unknown-tracker.example", appleTracker: true) != .trackers {
-            print("FAIL: an Apple tracker flag should give Trackers")
-            failures += 1
         }
         if !DomainClassifier.isAdDomain("cdn.doubleclick.net") || DomainClassifier.isAdDomain("example.com") {
             print("FAIL: isAdDomain did not detect an ad domain")
@@ -157,11 +167,25 @@ enum ParserCheck {
             DomainRecord(domain: "www.apple.com", hits: 50, isTracker: false, firstSeen: nil, lastSeen: nil, context: nil),
             DomainRecord(domain: "api.doubleclick.net", hits: 10, isTracker: false, firstSeen: nil, lastSeen: nil, context: nil),
             DomainRecord(domain: "graph.facebook.com", hits: 30, isTracker: false, firstSeen: nil, lastSeen: nil, context: nil),
-            DomainRecord(domain: "www.google-analytics.com", hits: 20, isTracker: true, firstSeen: nil, lastSeen: nil, context: nil)
+            DomainRecord(domain: "www.google-analytics.com", hits: 20, isTracker: true, firstSeen: nil, lastSeen: nil, context: nil),
+            DomainRecord(domain: "api.appsflyer.com", hits: 5, isTracker: false, firstSeen: nil, lastSeen: nil, context: nil),
+            DomainRecord(domain: "voluum.com", hits: 4, isTracker: false, firstSeen: nil, lastSeen: nil, context: nil),
+            DomainRecord(domain: "api.crashlytics.com", hits: 3, isTracker: true, firstSeen: nil, lastSeen: nil, context: nil),
+            DomainRecord(domain: "cdn.cloudflare.com", hits: 70, isTracker: false, firstSeen: nil, lastSeen: nil, context: nil)
         ]
         let order = DomainClassifier.sorted(categoryRecords).map { "\(DomainClassifier.category(for: $0).title):\($0.domain)" }
         print("  sorted: \(order.joined(separator: " | "))")
-        if order != ["Ads:api.doubleclick.net", "Trackers:www.google-analytics.com", "Social:graph.facebook.com", "Other:www.apple.com"] {
+        let expectedOrder = [
+            "Ads:api.doubleclick.net",
+            "Attribution:api.appsflyer.com",
+            "Affiliate:voluum.com",
+            "Analytics:www.google-analytics.com",
+            "Crash:api.crashlytics.com",
+            "Social:graph.facebook.com",
+            "Content/CDN:cdn.cloudflare.com",
+            "Other:www.apple.com"
+        ]
+        if order != expectedOrder {
             print("FAIL: sorted did not order domains by category")
             failures += 1
         }
@@ -170,8 +194,12 @@ enum ParserCheck {
             failures += 1
         }
         let catCounts = DomainClassifier.counts(for: categoryRecords)
-        if catCounts.map({ $0.category }) != [.ads, .trackers, .social, .other] || catCounts.map({ $0.count }) != [1, 1, 1, 1] {
+        if catCounts.map({ $0.category }) != DomainCategory.allCases || catCounts.map({ $0.count }) != [1, 1, 1, 1, 1, 1, 1, 1] {
             print("FAIL: counts did not count each category once")
+            failures += 1
+        }
+        if DomainClassifier.countMap(for: categoryRecords)[.crash] != 1 {
+            print("FAIL: countMap did not count Crash domains")
             failures += 1
         }
         if DomainClassifier.dominantCategory(for: [categoryRecords[0], categoryRecords[0]]) != .other {
