@@ -330,6 +330,165 @@ enum Fmt {
     }
 }
 
+// MARK: - Domain categories
+
+/// Simple, readable groups for domains. The rules are local; the app makes no network calls.
+enum DomainCategory: String, CaseIterable, Codable, Hashable {
+    case ads
+    case trackers
+    case social
+    case other
+
+    var title: String {
+        switch self {
+        case .ads: return "Ads"
+        case .trackers: return "Trackers"
+        case .social: return "Social"
+        case .other: return "Other"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .ads: return "megaphone.fill"
+        case .trackers: return "eye.fill"
+        case .social: return "person.2.fill"
+        case .other: return "globe"
+        }
+    }
+
+    var detail: String {
+        switch self {
+        case .ads: return "Ad network or ad-serving domain."
+        case .trackers: return "Analytics, measurement or tracking domain."
+        case .social: return "Social network or messaging service."
+        case .other: return "No match in the built-in list."
+        }
+    }
+}
+
+struct DomainCategoryCount: Identifiable, Hashable {
+    var category: DomainCategory
+    var count: Int
+    var id: DomainCategory { category }
+}
+
+/// Classifies a domain from the export with local rules and a small built-in list.
+enum DomainClassifier {
+    /// Ad networks and ad-serving domains.
+    private static let adDomains: Set<String> = [
+        "doubleclick.net", "doubleclick.com", "googlesyndication.com", "googleadservices.com",
+        "googleads.com", "adservice.google.com", "ads.google.com", "admob.com", "admob.google.com",
+        "adnxs.com", "adnxs-simple.com", "appnexus.com", "criteo.com", "criteo.net",
+        "taboola.com", "outbrain.com", "rubiconproject.com", "magnite.com", "pubmatic.com",
+        "openx.net", "adform.net", "adroll.com", "amazon-adsystem.com", "adsrvr.org",
+        "bidswitch.net", "casalemedia.com", "contextweb.com", "districtm.io", "dotomi.com",
+        "exelator.com", "everesttech.net", "krxd.net", "mathtag.com", "moatads.com",
+        "serving-sys.com", "sizmek.com", "simpli.fi", "spotxchange.com", "teads.tv",
+        "tremorhub.com", "yieldmo.com", "zemanta.com", "zedo.com", "advertising.com",
+        "ads.yahoo.com", "adsafeprotected.com", "doubleverify.com", "integralads.com",
+        "adcolony.com", "applovin.com", "unityads.unity3d.com", "unityads.com", "vungle.com",
+        "chartboost.com", "inmobi.com", "tapjoy.com", "ironsrc.com", "supersonicads.com",
+        "startapp.com", "mopub.com", "fyber.com", "liftoff.io", "moloco.com", "ogury.com",
+        "pubnative.net", "smartadserver.com", "loopme.me", "pangle.io", "pangleglobal.com",
+        "mintegral.net"
+    ]
+
+    /// Analytics, measurement, attribution, crash reporting and other tracking domains.
+    private static let trackerDomains: Set<String> = [
+        "google-analytics.com", "googletagmanager.com", "analytics.google.com", "crashlytics.com",
+        "firebaseio.com", "sentry.io", "adjust.com", "appsflyer.com", "app-measurement.com",
+        "branch.io", "braze.com", "onesignal.com", "mixpanel.com", "amplitude.com",
+        "segment.io", "segment.com", "hotjar.com", "fullstory.com", "newrelic.com",
+        "datadoghq.com", "bugsnag.com", "instabug.com", "optimize.ly", "optimizely.com",
+        "scorecardresearch.com", "quantserve.com", "comscore.com", "nielsen.com",
+        "imrworldwide.com", "kissmetrics.com", "heap.io", "moengage.com", "clevertap.com",
+        "leanplum.com", "urbanairship.com", "airship.com", "iterable.com", "klaviyo.com",
+        "flurry.com", "demdex.net", "omtrdc.net", "2o7.net", "bluekai.com", "rollbar.com",
+        "embrace.io", "statsig.com", "vwo.com", "mparticle.com", "tealiumiq.com", "tapad.com",
+        "agkn.com", "addthis.com", "sharethis.com"
+    ]
+
+    /// Social networks and messaging services.
+    private static let socialDomains: Set<String> = [
+        "facebook.com", "facebook.net", "fbcdn.net", "fb.me", "instagram.com", "cdninstagram.com",
+        "messenger.com", "whatsapp.com", "whatsapp.net", "wa.me", "twitter.com", "x.com",
+        "t.co", "twimg.com", "tiktok.com", "tiktokcdn.com", "byteoversea.com", "snapchat.com",
+        "snap.com", "sc-cdn.net", "linkedin.com", "licdn.com", "reddit.com", "redd.it",
+        "redditmedia.com", "pinterest.com", "pinimg.com", "telegram.org", "t.me", "telegram.me",
+        "discord.com", "discord.gg", "discordapp.com", "wechat.com", "weixin.qq.com", "line.me",
+        "line-scdn.net", "vk.com", "threads.net", "threads.com", "tumblr.com"
+    ]
+
+    /// True when the domain is in the list or is a subdomain of a listed domain.
+    static func matches(_ domain: String, list: Set<String>) -> Bool {
+        let lowered = domain.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "."))
+        if lowered.isEmpty { return false }
+        if list.contains(lowered) { return true }
+        var rest = lowered
+        while let dot = rest.firstIndex(of: ".") {
+            rest = String(rest[rest.index(after: dot)...])
+            if list.contains(rest) { return true }
+        }
+        return false
+    }
+
+    static func isAdDomain(_ domain: String) -> Bool {
+        matches(domain, list: adDomains)
+    }
+
+    /// Ads first, then trackers, then social, then Other. An Apple tracker flag becomes Trackers.
+    static func category(forDomain domain: String, appleTracker: Bool = false) -> DomainCategory {
+        if matches(domain, list: adDomains) { return .ads }
+        if matches(domain, list: trackerDomains) { return .trackers }
+        if matches(domain, list: socialDomains) { return .social }
+        if appleTracker { return .trackers }
+        return .other
+    }
+
+    static func category(for record: DomainRecord) -> DomainCategory {
+        if record.isIPAddress { return .other }
+        return category(forDomain: record.domain, appleTracker: record.isTracker)
+    }
+
+    /// Domain counts per category, in category order, with empty categories left out.
+    static func counts(for records: [DomainRecord]) -> [DomainCategoryCount] {
+        var totals: [DomainCategory: Int] = [:]
+        for record in records { totals[category(for: record), default: 0] += 1 }
+        return DomainCategory.allCases.compactMap { category in
+            guard let count = totals[category], count > 0 else { return nil }
+            return DomainCategoryCount(category: category, count: count)
+        }
+    }
+
+    /// Records sorted by category (Ads, Trackers, Social, Other), then hits, then name.
+    static func sorted(_ records: [DomainRecord], in filter: DomainCategory? = nil) -> [DomainRecord] {
+        records
+            .filter { record in filter == nil || category(for: record) == filter }
+            .sorted { a, b in
+                let orderA = DomainCategory.allCases.firstIndex(of: category(for: a)) ?? 0
+                let orderB = DomainCategory.allCases.firstIndex(of: category(for: b)) ?? 0
+                if orderA != orderB { return orderA < orderB }
+                if a.hits != b.hits { return a.hits > b.hits }
+                return a.domain < b.domain
+            }
+    }
+
+    /// The category with the most hits among these records, for a small label.
+    static func dominantCategory(for records: [DomainRecord]) -> DomainCategory? {
+        var totals: [DomainCategory: Int] = [:]
+        for record in records { totals[category(for: record), default: 0] += record.hits }
+        var best: (category: DomainCategory, hits: Int)? = nil
+        for category in DomainCategory.allCases {
+            let hits = totals[category] ?? 0
+            if hits > 0 && (best == nil || hits > best!.hits) {
+                best = (category: category, hits: hits)
+            }
+        }
+        return best?.category
+    }
+}
+
 // MARK: - Copy helpers
 
 enum CopySupport {
