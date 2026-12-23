@@ -66,6 +66,17 @@ struct TrackerBadge: View {
     }
 }
 
+struct IPBadge: View {
+    var body: some View {
+        Text("IP")
+            .font(.caption2.weight(.semibold))
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(Color.purple.opacity(0.15), in: Capsule())
+            .foregroundStyle(.purple)
+    }
+}
+
 struct CategoryChip: View {
     let category: String
     var count: Int? = nil
@@ -148,6 +159,7 @@ struct DomainRow: View {
                     .font(.subheadline)
                     .lineLimit(1)
                 if record.isTracker { TrackerBadge() }
+                if record.isIPAddress { IPBadge() }
                 Spacer(minLength: 4)
                 Text("\(record.hits.formatted()) hits")
                     .font(.caption)
@@ -172,6 +184,12 @@ struct DomainRow: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
+            if record.nonAppHitCount > 0 {
+                Text("\(record.nonAppHitCount.formatted()) non-app (background) hits")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
         }
         .padding(.leading, indented ? 8 : 0)
     }
@@ -185,6 +203,7 @@ struct SiteLabel: View {
             Text(group.site)
                 .font(.subheadline.weight(.semibold))
                 .lineLimit(1)
+            if group.isIP { IPBadge() }
             if group.trackerCount > 0 { TrackerBadge() }
             Spacer(minLength: 4)
             Text("\(group.domains.count) · \(group.hits.formatted())")
@@ -237,7 +256,7 @@ struct DiffDetailView: View {
                 }
                 Spacer(minLength: 0)
             }
-            if BundleNames.isKnown(diff.bundleId) {
+            if diff.isKnownApp {
                 Text(diff.bundleId)
                     .font(.caption2)
                     .foregroundStyle(.secondary)
