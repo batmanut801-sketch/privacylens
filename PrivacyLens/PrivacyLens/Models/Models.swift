@@ -411,11 +411,11 @@ enum LaunchLog {
     /// Minimal write for a signal handler: a fixed line is appended with plain POSIX calls.
     static func writeSignal(_ signo: Int32) {
         guard let url = fileURL else { return }
-        let fd = open(url.path, O_WRONLY | O_CREAT | O_APPEND, 0o644)
+        let fd = Darwin.open(url.path, O_WRONLY | O_CREAT | O_APPEND, 0o644)
         if fd < 0 { return }
         let line = "Signal \(signo): crash\n"
-        _ = line.withCString { ptr in write(fd, ptr, strlen(ptr)) }
-        close(fd)
+        _ = line.withCString { ptr in Darwin.write(fd, ptr, strlen(ptr)) }
+        Darwin.close(fd)
     }
 }
 
