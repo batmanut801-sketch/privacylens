@@ -43,7 +43,7 @@ struct OverviewView: View {
                                             .font(.subheadline)
                                             .lineLimit(1)
                                         HStack(spacing: 6) {
-                                            DomainCategoryBadge(category: DomainClassifier.category(forDomain: item.domain, appleTracker: true))
+                                            DomainCategoryBadge(category: DomainClassifier.category(forDomain: item.domain))
                                             Text("\(item.apps) app\(item.apps == 1 ? "" : "s")")
                                                 .font(.caption2)
                                                 .foregroundStyle(.secondary)

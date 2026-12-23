@@ -71,14 +71,18 @@ enum DomainCategoryStyle {
     static func color(_ category: DomainCategory) -> Color {
         switch category {
         case .ads: return .red
-        case .trackers: return .orange
+        case .attribution: return .purple
+        case .affiliate: return .pink
+        case .analytics: return .orange
+        case .crash: return .brown
         case .social: return .blue
+        case .content: return .teal
         case .other: return .gray
         }
     }
 }
 
-/// Small label for the domain category (Ads, Trackers, Social, Other).
+/// Small label for the domain category.
 struct DomainCategoryBadge: View {
     let category: DomainCategory
     var count: Int? = nil
@@ -95,6 +99,72 @@ struct DomainCategoryBadge: View {
         .padding(.vertical, 2)
         .background(DomainCategoryStyle.color(category).opacity(0.16), in: Capsule())
         .foregroundStyle(DomainCategoryStyle.color(category))
+    }
+}
+
+/// Wrapping grid of category badges with counts, used on app rows and app detail.
+struct DomainCategoryBadgeGrid: View {
+    let items: [DomainCategoryCount]
+
+    private let columns = [GridItem(.adaptive(minimum: 92), spacing: 6, alignment: .leading)]
+
+    var body: some View {
+        LazyVGrid(columns: columns, alignment: .leading, spacing: 6) {
+            ForEach(items) { item in
+                DomainCategoryBadge(category: item.category, count: item.count)
+            }
+        }
+    }
+}
+
+/// Horizontal row of filter chips for domain categories. Shows the count next to each label.
+struct DomainCategoryFilterBar: View {
+    @Binding var selection: DomainCategory?
+    var counts: [DomainCategory: Int] = [:]
+    var total: Int? = nil
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                chip(title: "All", category: nil, count: total)
+                ForEach(DomainCategory.allCases, id: \.self) { category in
+                    chip(title: category.title, category: category, count: counts[category])
+                }
+            }
+            .padding(.vertical, 2)
+        }
+    }
+
+    private func chip(title: String, category: DomainCategory?, count: Int?) -> some View {
+        let isSelected = selection == category
+        let tint = category.map { DomainCategoryStyle.color($0) } ?? Color.accentColor
+        return Button {
+            selection = category
+        } label: {
+            HStack(spacing: 4) {
+                if let category {
+                    Image(systemName: category.icon)
+                        .font(.caption2)
+                }
+                Text(title)
+                    .font(.caption.weight(.semibold))
+                    .lineLimit(1)
+                if let count {
+                    Text("\(count)")
+                        .font(.caption2)
+                        .monospacedDigit()
+                        .opacity(0.8)
+                }
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 6)
+            .background(isSelected ? tint.opacity(0.22) : Color(uiColor: .tertiarySystemFill), in: Capsule())
+            .foregroundStyle(isSelected ? tint : Color.primary)
+            .overlay(Capsule().stroke(isSelected ? tint.opacity(0.5) : Color.clear, lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(category?.title ?? "All categories")
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
 
@@ -344,6 +414,14 @@ struct DomainDetailView: View {
                     Text(category.detail)
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                    Text(DomainCategory.inferenceNote)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                    if record.isTracker {
+                        Text("Apple's export marks this domain as a tracker.")
+                            .font(.caption2)
+                            .foregroundStyle(.orange)
+                    }
                     LabeledContent("Category", value: category.title)
                     LabeledContent("Hits", value: record.hits.formatted())
                     if record.nonAppHitCount > 0 {
