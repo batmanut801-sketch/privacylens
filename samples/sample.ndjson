@@ -1,0 +1,19 @@
+{"type":"access","accessor":{"identifier":"com.apple.MobileSMS","identifierType":"bundleID"},"category":"camera","identifier":"A1","kind":"intervalBegin","timeStamp":"2026-12-01T09:12:05.120+01:00"}
+{"type":"access","accessor":{"identifier":"com.apple.MobileSMS","identifierType":"bundleID"},"category":"camera","identifier":"A1","kind":"intervalEnd","timeStamp":"2026-12-01T09:12:09.880+01:00"}
+{"type":"access","accessor":{"identifier":"com.apple.MobileSMS","identifierType":"bundleID"},"category":"photos","identifier":"A2","kind":"intervalBegin","timeStamp":"2026-12-01T09:15:00.000+01:00"}
+{"type":"access","accessor":{"identifier":"com.apple.MobileSMS","identifierType":"bundleID"},"category":"microphone","identifier":"A3","kind":"intervalBegin","timeStamp":"2026-12-02T18:40:11.000+01:00"}
+{"type":"access","accessor":{"identifier":"com.apple.MobileSMS","identifierType":"bundleID"},"category":"microphone","identifier":"A3","kind":"intervalEnd","timeStamp":"2026-12-02T18:41:02.000+01:00"}
+{"type":"networkActivity","domain":"api.example.com","firstTimeStamp":"2026-12-01T08:00:00Z","timeStamp":"2026-12-01T09:20:00Z","domainType":2,"initiatedType":"AppInitiated","hits":12,"context":"","domainOwner":"","bundleID":"com.apple.MobileSMS"}
+{"type":"networkActivity","domain":"graph.instagram.com","firstTimeStamp":"2026-12-01T09:14:00Z","timeStamp":"2026-12-01T09:30:00Z","domainType":2,"initiatedType":"AppInitiated","hits":4,"context":"","domainOwner":"Meta","bundleID":"com.apple.MobileSMS"}
+{"type":"networkActivity","domain":"tracker.example.net","firstTimeStamp":"2026-12-02T10:00:00Z","timeStamp":"2026-12-02T18:45:00Z","domainType":1,"initiatedType":"AppInitiated","hits":7,"context":"","domainOwner":"Example Ads","bundleID":"com.apple.MobileSMS"}
+{"type":"appActivity","timestamp":"2026-12-02T18:39:50Z","appInfo":{"bundleIdentifier":"com.apple.MobileSMS"},"event":"appEnteredForeground"}
+{"type":"appActivity","timestamp":"2026-12-02T18:41:30Z","appInfo":{"bundleIdentifier":"com.apple.MobileSMS"},"event":"appExitedForeground"}
+{"type":"access","accessor":{"identifier":"com.spotify.client","identifierType":"bundleID"},"category":"microphone","identifier":"B1","kind":"intervalBegin","timeStamp":"2026-12-02T20:00:00Z"}
+{"type":"access","appInfo":{"bundleIdentifier":"com.spotify.client"},"category":"localNetwork","identifier":"B2","kind":"intervalBegin","timeStamp":"2026-12-02T20:05:00Z"}
+{"type":"networkActivity","domain":"spclient.wg.spotify.com","firstTimeStamp":"2026-12-02T19:55:00Z","timeStamp":"2026-12-02T21:00:00Z","domainType":2,"hits":130,"bundleID":"com.spotify.client"}
+{"type":"networkActivity","domain":"ads.doubleclick.net","firstTimeStamp":"2026-12-02T20:01:00Z","timeStamp":"2026-12-02T20:59:00Z","domainType":1,"hits":40,"bundleID":"com.spotify.client","url":"https://ads.doubleclick.net/pagead/id","ipAddress":"142.250.1.1"}
+{"type":"networkActivity","bundle_identifier":"com.spotify.client","domain":"i.scdn.co","first_time_stamp":"2026-12-02T20:00:00Z","time_stamp":"2026-12-02T20:30:00Z","hits":22,"is_tracker":false}
+{"type":"unknownFutureRecord","foo":"bar","timestamp":"2026-12-02T20:00:00Z"}
+{"type":"networkActivity","domain": broken json line
+{"type":"access","app":"com.example.privateapp","access_type":"contacts","timestamp":"2026-12-02T22:10:00Z","kind":"intervalBegin","identifier":"C1"}
+{"type":"networkActivity","domain":"sdk.tracker.example.org","firstTimeStamp":"2026-12-02T22:12:00Z","timeStamp":"2026-12-02T22:20:00Z","domainType":1,"hits":9,"bundleID":"com.example.privateapp"}
