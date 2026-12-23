@@ -6,20 +6,13 @@ struct ReportsView: View {
     @State private var showPicker = false
     @State private var showFolder = false
 
-    private var allowedTypes: [UTType] {
-        var types: [UTType] = [.json, .plainText, .data]
-        if let ndjson = UTType(filenameExtension: "ndjson") { types.insert(ndjson, at: 0) }
-        if let jsonl = UTType(filenameExtension: "jsonl") { types.insert(jsonl, at: 1) }
-        return types
-    }
-
     var body: some View {
         List {
             Section {
                 Button {
                     showPicker = true
                 } label: {
-                    Label("Import .ndjson from Files", systemImage: "square.and.arrow.down.on.square")
+                    Label("Import report from Files", systemImage: "square.and.arrow.down.on.square")
                 }
                 Button {
                     showFolder = true
@@ -29,7 +22,13 @@ struct ReportsView: View {
             } header: {
                 Text("Import")
             } footer: {
-                Text("Get the file from Settings > Privacy & Security > App Privacy Report. You can also drop .ndjson files into On My iPhone > PrivacyLens in the Files app, or share them straight to PrivacyLens.")
+                Text("Get the file from Settings > Privacy & Security > App Privacy Report. You can pick any file; PrivacyLens checks the content after you pick it. You can also drop the file into On My iPhone > PrivacyLens in the Files app, or share it straight to PrivacyLens.")
+            }
+
+            if let summary = store.lastImport {
+                Section("Import result") {
+                    ImportSummaryView(summary: summary)
+                }
             }
 
             if store.reports.isEmpty {
@@ -66,15 +65,17 @@ struct ReportsView: View {
         }
         .fileImporter(
             isPresented: $showPicker,
-            allowedContentTypes: allowedTypes,
+            allowedContentTypes: [.item],
             allowsMultipleSelection: true
         ) { result in
             switch result {
             case .success(let urls):
                 for url in urls { store.importFile(url: url) }
             case .failure(let error):
-                if (error as NSError).code != NSUserCancelledError {
-                    store.alertMessage = error.localizedDescription
+                let ns = error as NSError
+                let cancelled = ns.domain == NSCocoaErrorDomain && ns.code == NSUserCancelledError
+                if !cancelled {
+                    store.alertMessage = "The file picker failed.\n\nReason: \(ns.localizedDescription) (\(ns.domain) \(ns.code))\n\nTry again, or copy the file to On My iPhone > PrivacyLens and use Import from PrivacyLens folder."
                 }
             }
         }
@@ -92,6 +93,29 @@ struct ReportsView: View {
         } message: {
             Text(store.alertMessage ?? "")
         }
+    }
+}
+
+struct ImportSummaryView: View {
+    let summary: ImportSummary
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Image(systemName: "checkmark.circle.fill")
+                    .foregroundStyle(.green)
+                Text("Imported “\(summary.name)”")
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+            }
+            Text("\(summary.apps) apps · \(summary.domains) domains · \(summary.trackingDomains) tracking · \(summary.sensors) sensor accesses · \(summary.records.formatted()) records")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Text("\(summary.linesRead.formatted()) lines read · \(summary.skipped) skipped · \(summary.ignored) unknown types · \(ByteCountFormatter.string(fromByteCount: Int64(summary.bytes), countStyle: .file))")
+                .font(.caption2)
+                .foregroundStyle(.tertiary)
+        }
+        .padding(.vertical, 2)
     }
 }
 
@@ -142,7 +166,7 @@ struct AppFolderSheet: View {
                 if files.isEmpty {
                     EmptyStateView(
                         title: "No files found",
-                        message: "In the Files app, open On My iPhone > PrivacyLens and copy your .ndjson file there. Then come back to this screen.",
+                        message: "In the Files app, open On My iPhone > PrivacyLens and copy your App Privacy Report file (.ndjson) there. Then come back to this screen.",
                         systemImage: "folder.badge.plus"
                     )
                 } else {

@@ -67,6 +67,7 @@ struct SearchView: View {
                                             .font(.subheadline.weight(.semibold))
                                             .lineLimit(1)
                                         if record.isTracker { TrackerBadge() }
+                                        if record.isIPAddress { IPBadge() }
                                         Spacer(minLength: 4)
                                         Text("\(record.hits.formatted()) hits")
                                             .font(.caption)
