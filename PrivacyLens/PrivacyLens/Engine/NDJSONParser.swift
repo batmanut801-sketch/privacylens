@@ -8,10 +8,14 @@ struct ParsedReport {
     var ignoredLines: Int
     var startDate: Date?
     var endDate: Date?
+    var byteCount: Int = 0
+    var firstLineError: String? = nil
+    var firstLinePreview: String? = nil
 }
 
 /// Tolerant parser for Apple's App Privacy Report export (.ndjson).
 /// Each line is one JSON object. Malformed lines and unknown record types are skipped.
+/// Nothing rejects the whole file: the parser reads any text it can decode and reports real counts.
 enum NDJSONParser {
 
     static func parse(fileURL: URL, progress: ((Double) -> Void)? = nil) -> ParsedReport? {
@@ -19,10 +23,28 @@ enum NDJSONParser {
         return parse(data: data, progress: progress)
     }
 
+    /// Decodes file bytes to text. Handles UTF-8 (with or without BOM), UTF-16 and Latin-1.
+    static func decodeText(_ data: Data) -> String? {
+        if data.isEmpty { return "" }
+        let head = [UInt8](data.prefix(4))
+        var text: String?
+        if head.count >= 3 && head[0] == 0xEF && head[1] == 0xBB && head[2] == 0xBF {
+            text = String(data: data.dropFirst(3), encoding: .utf8)
+        } else if head.count >= 2 && head[0] == 0xFF && head[1] == 0xFE {
+            text = String(data: data, encoding: .utf16LittleEndian) ?? String(data: data, encoding: .utf16)
+        } else if head.count >= 2 && head[0] == 0xFE && head[1] == 0xFF {
+            text = String(data: data, encoding: .utf16BigEndian) ?? String(data: data, encoding: .utf16)
+        }
+        if text == nil { text = String(data: data, encoding: .utf8) }
+        if text == nil { text = String(data: data, encoding: .utf16) }
+        if text == nil { text = String(data: data, encoding: .isoLatin1) }
+        guard var result = text else { return nil }
+        while result.hasPrefix("\u{FEFF}") { result.removeFirst() }
+        return result
+    }
+
     static func parse(data: Data, progress: ((Double) -> Void)? = nil) -> ParsedReport {
-        let text = String(data: data, encoding: .utf8)
-            ?? String(data: data, encoding: .isoLatin1)
-            ?? ""
+        let text = decodeText(data) ?? ""
         let lines = text.split(whereSeparator: { $0 == "\n" || $0 == "\r" })
         let total = lines.count
         let step = max(1, total / 200)
@@ -38,16 +60,24 @@ enum NDJSONParser {
             let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
             if line.isEmpty { continue }
             state.totalLines += 1
+            if state.firstLinePreview == nil {
+                state.firstLinePreview = String(line.prefix(140))
+            }
             guard let lineData = line.data(using: .utf8),
                   let object = try? JSONSerialization.jsonObject(with: lineData, options: []),
                   let record = object as? [String: Any] else {
                 state.skippedLines += 1
+                if state.firstLineError == nil {
+                    state.firstLineError = "line \(index) is not a valid JSON object"
+                }
                 continue
             }
             state.consume(record)
         }
 
-        return state.result()
+        var report = state.result()
+        report.byteCount = data.count
+        return report
     }
 
     // MARK: - Key and value helpers
@@ -168,7 +198,7 @@ enum NDJSONParser {
         return nil
     }
 
-    private static let timestampKeys = ["timestamp", "time", "date", "datetime", "occurredat", "recordedat", "createdat", "starttime", "startdate"]
+    private static let timestampKeys = ["timestamp", "time", "date", "datetime", "occurredat", "recordedat", "createdat", "starttime", "startdate", "firsttimestamp"]
 
     static func anyDate(in nrec: [String: Any]) -> Date? {
         for key in timestampKeys {
@@ -206,8 +236,17 @@ enum NDJSONParser {
 
     // MARK: - Domain
 
+    /// True for a bare IPv6 address (contains colons) or a dotted IPv4 address.
+    static func isIPLiteral(_ text: String) -> Bool {
+        let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if value.contains(":") { return true }
+        let parts = value.split(separator: ".", omittingEmptySubsequences: false)
+        return parts.count == 4 && parts.allSatisfy { Int($0) != nil }
+    }
+
     static func normalizeDomain(_ raw: String) -> String? {
         var text = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        while text.hasPrefix("\u{FEFF}") { text.removeFirst() }
         if text.isEmpty { return nil }
         if text.contains("://"), let host = URLComponents(string: text)?.host {
             text = host.lowercased()
@@ -239,6 +278,8 @@ private final class ParseState {
     var ignoredLines = 0
     var startDate: Date?
     var endDate: Date?
+    var firstLineError: String?
+    var firstLinePreview: String?
     private var apps: [String: AppAccumulator] = [:]
 
     private func app(_ bundleId: String) -> AppAccumulator {
@@ -302,6 +343,7 @@ private final class ParseState {
             ?? 1
         let hits = max(1, rawHits)
 
+        // domainType 1 = tracking domain in Apple's export.
         var tracker = forcedTracker
         if let domainType = nrec["domaintype"] {
             if let number = domainType as? NSNumber {
@@ -314,6 +356,13 @@ private final class ParseState {
         for key in ["istracker", "tracker", "istracking", "tracking", "trackingdomain", "istrackingdomain", "collectsacrossapps"] {
             if let flag = NDJSONParser.bool(nrec[key]) { tracker = tracker || flag }
         }
+
+        // domainClassification 2 = IP address, not a site.
+        let classification = NDJSONParser.int(nrec["domainclassification"])
+
+        // initiatedType "NonAppInitiated" = background or non-app contact.
+        let initiated = NDJSONParser.string(nrec["initiatedtype"])?.lowercased() ?? ""
+        let isNonApp = initiated.contains("nonapp") || initiated.contains("non-app") || initiated.contains("background")
 
         let last = NDJSONParser.anyDate(in: nrec) ?? NDJSONParser.date(nrec["lastseen"])
         let first = NDJSONParser.date(nrec["firsttimestamp"]) ?? NDJSONParser.date(nrec["firstseen"]) ?? last
@@ -342,6 +391,12 @@ private final class ParseState {
         )
         entry.hits += hits
         entry.isTracker = entry.isTracker || tracker
+        if classification == 2 || NDJSONParser.isIPLiteral(domain) {
+            entry.classifiedAsIP = true
+        }
+        if isNonApp {
+            entry.nonAppHits = (entry.nonAppHits ?? 0) + hits
+        }
         entry.firstSeen = NDJSONParser.earliest(entry.firstSeen, first)
         entry.lastSeen = NDJSONParser.latest(entry.lastSeen, last ?? first)
         if entry.context == nil { entry.context = context }
@@ -461,7 +516,10 @@ private final class ParseState {
             skippedLines: skippedLines,
             ignoredLines: ignoredLines,
             startDate: startDate,
-            endDate: endDate
+            endDate: endDate,
+            byteCount: 0,
+            firstLineError: firstLineError,
+            firstLinePreview: firstLinePreview
         )
     }
 }
