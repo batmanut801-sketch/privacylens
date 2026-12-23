@@ -1,0 +1,273 @@
+import SwiftUI
+
+struct AppsView: View {
+    @EnvironmentObject var store: ReportStore
+    @State private var query = ""
+
+    private var flaggedIds: Set<String> {
+        guard let report = store.reviewReport() else { return [] }
+        return Set(store.reviewDiffs(for: report).map { $0.bundleId })
+    }
+
+    private func filtered(_ apps: [AppRecord], query: String) -> [AppRecord] {
+        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !needle.isEmpty else { return apps }
+        return apps.filter { app in
+            app.displayName.lowercased().contains(needle)
+                || app.bundleId.lowercased().contains(needle)
+                || app.categories.contains { $0.lowercased().contains(needle) }
+                || app.domains.contains { $0.domain.lowercased().contains(needle) }
+        }
+    }
+
+    var body: some View {
+        let apps = filtered(Analysis.mergeReports(store.scopedReports), query: query)
+        let flags = flaggedIds
+        List {
+            if store.reports.isEmpty {
+                EmptyStateView(
+                    title: "No reports yet",
+                    message: "Import a report on the Reports tab first.",
+                    systemImage: "square.grid.2x2"
+                )
+            } else {
+                Section {
+                    HStack {
+                        Text("Scope")
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        ReportScopePicker()
+                    }
+                }
+                if apps.isEmpty {
+                    Section {
+                        EmptyStateView(
+                            title: "No apps found",
+                            message: "Try another search.",
+                            systemImage: "magnifyingglass"
+                        )
+                    }
+                } else {
+                    Section {
+                        ForEach(apps) { app in
+                            NavigationLink {
+                                AppDetailView(app: app)
+                            } label: {
+                                AppRow(app: app, flagged: flags.contains(app.bundleId))
+                            }
+                        }
+                    } header: {
+                        Text("\(apps.count) apps · sorted by activity")
+                    }
+                }
+            }
+        }
+        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search apps")
+        .navigationTitle("Apps")
+    }
+}
+
+struct AppRow: View {
+    let app: AppRecord
+    let flagged: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Text(app.displayName)
+                    .font(.headline)
+                    .lineLimit(1)
+                if flagged {
+                    Image(systemName: "flag.fill")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                        .accessibilityLabel("Flagged for review")
+                }
+                Spacer(minLength: 0)
+            }
+            if app.isKnownApp {
+                Text(app.bundleId)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            if !app.categories.isEmpty {
+                CategoryChipGrid(categories: app.categories, counts: app.sensorTotals)
+                    .padding(.vertical, 2)
+            }
+            HStack(spacing: 12) {
+                Label("\(app.domains.count) domains", systemImage: "globe")
+                if !app.domains.isEmpty {
+                    Label("\(app.totalHits.formatted()) hits", systemImage: "arrow.up.arrow.down")
+                }
+                if !app.trackerDomains.isEmpty {
+                    Label("\(app.trackerDomains.count) trackers", systemImage: "exclamationmark.shield")
+                        .foregroundStyle(.orange)
+                }
+            }
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+        }
+        .padding(.vertical, 4)
+    }
+}
+
+struct AppDetailView: View {
+    let app: AppRecord
+    @State private var expandedSites: Set<String> = []
+
+    var body: some View {
+        let sites = Analysis.siteGroups(for: app)
+        let timeline = Analysis.timeline(for: app)
+        let maxWeight = timeline.map { $0.weight }.max() ?? 1
+
+        List {
+            Section {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(app.displayName)
+                        .font(.title2.bold())
+                    Text(app.bundleId)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    HStack(spacing: 12) {
+                        Label("\(app.domains.count) domains", systemImage: "globe")
+                        Label("\(app.totalHits.formatted()) hits", systemImage: "arrow.up.arrow.down")
+                        if !app.trackerDomains.isEmpty {
+                            Label("\(app.trackerDomains.count) tracking", systemImage: "exclamationmark.shield")
+                                .foregroundStyle(.orange)
+                        }
+                    }
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                }
+                .padding(.vertical, 4)
+            }
+
+            Section("Sensors & permissions") {
+                if app.sensorEvents.isEmpty {
+                    Text("No sensor or permission access in this report.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(app.categories, id: \.self) { category in
+                        SensorDetailRow(
+                            category: category,
+                            events: app.sensorEvents.filter { $0.category == category }.map { $0.date }
+                        )
+                    }
+                }
+            }
+
+            Section("Domains by site") {
+                if sites.isEmpty {
+                    Text("No network activity in this report.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(sites) { group in
+                        DisclosureGroup(
+                            isExpanded: Binding(
+                                get: { expandedSites.contains(group.site) },
+                                set: { isOpen in
+                                    if isOpen { expandedSites.insert(group.site) } else { expandedSites.remove(group.site) }
+                                }
+                            )
+                        ) {
+                            ForEach(group.domains) { record in
+                                DomainRow(record: record, indented: true)
+                            }
+                        } label: {
+                            SiteLabel(group: group)
+                        }
+                    }
+                }
+            }
+
+            Section("Activity timeline") {
+                if timeline.isEmpty {
+                    Text("No dated activity in this report.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(timeline.prefix(14)) { day in
+                        DayTimelineRow(day: day, maxWeight: maxWeight)
+                    }
+                }
+            }
+        }
+        .navigationTitle(app.displayName)
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+struct SensorDetailRow: View {
+    let category: String
+    let events: [Date]
+    @State private var showAll = false
+
+    var body: some View {
+        let daily = Analysis.dailyCounts(events)
+        let shown = showAll ? daily : Array(daily.suffix(5))
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Image(systemName: AccessCatalog.icon(for: category))
+                    .foregroundStyle(.purple)
+                    .frame(width: 22)
+                Text(category)
+                    .font(.subheadline.weight(.semibold))
+                Spacer(minLength: 6)
+                Text("\(events.count)×")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+            }
+            if !shown.isEmpty {
+                Text(shown.map { "\(Fmt.weekdayDay.string(from: $0.day)): \($0.count)" }.joined(separator: "  ·  "))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            if daily.count > 5 {
+                Button(showAll ? "Show fewer days" : "Show all \(daily.count) days") {
+                    showAll.toggle()
+                }
+                .font(.caption)
+            }
+        }
+        .padding(.vertical, 2)
+    }
+}
+
+struct DayTimelineRow: View {
+    let day: DayActivity
+    let maxWeight: Int
+
+    var body: some View {
+        let ratio = maxWeight > 0 ? min(1, Double(day.weight) / Double(maxWeight)) : 0
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 8) {
+                Text(Fmt.weekdayDay.string(from: day.day))
+                    .font(.caption)
+                    .frame(width: 90, alignment: .leading)
+                GeometryReader { proxy in
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(Color(uiColor: .tertiarySystemFill))
+                        Capsule()
+                            .fill(Color.accentColor)
+                            .frame(width: max(3, proxy.size.width * ratio))
+                    }
+                }
+                .frame(height: 6)
+                Text("\(day.networkHits.formatted()) hits")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+            }
+            Text("\(day.sensorEvents) sensor access\(day.sensorEvents == 1 ? "" : "es") · \(day.activityEvents) app activity event\(day.activityEvents == 1 ? "" : "s")")
+                .font(.caption2)
+                .foregroundStyle(.tertiary)
+                .padding(.leading, 98)
+        }
+        .padding(.vertical, 2)
+    }
+}
