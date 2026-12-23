@@ -67,6 +67,37 @@ struct TrackerBadge: View {
     }
 }
 
+enum DomainCategoryStyle {
+    static func color(_ category: DomainCategory) -> Color {
+        switch category {
+        case .ads: return .red
+        case .trackers: return .orange
+        case .social: return .blue
+        case .other: return .gray
+        }
+    }
+}
+
+/// Small label for the domain category (Ads, Trackers, Social, Other).
+struct DomainCategoryBadge: View {
+    let category: DomainCategory
+    var count: Int? = nil
+
+    var body: some View {
+        HStack(spacing: 3) {
+            Image(systemName: category.icon)
+                .font(.caption2)
+            Text(count.map { "\(category.title) \($0)" } ?? category.title)
+                .font(.caption2.weight(.semibold))
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 6)
+        .padding(.vertical, 2)
+        .background(DomainCategoryStyle.color(category).opacity(0.16), in: Capsule())
+        .foregroundStyle(DomainCategoryStyle.color(category))
+    }
+}
+
 struct IPBadge: View {
     var body: some View {
         Text("IP")
@@ -250,7 +281,7 @@ struct DomainRow: View {
                 Text(record.domain)
                     .font(.subheadline)
                     .lineLimit(1)
-                if record.isTracker { TrackerBadge() }
+                DomainCategoryBadge(category: DomainClassifier.category(for: record))
                 if record.isIPAddress { IPBadge() }
                 Spacer(minLength: 4)
                 Text("\(record.hits.formatted()) hits")
@@ -295,6 +326,7 @@ struct DomainDetailView: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
+        let category = DomainClassifier.category(for: record)
         NavigationStack {
             List {
                 Section {
@@ -305,12 +337,14 @@ struct DomainDetailView: View {
                         CopyButton(text: record.domain)
                         Spacer(minLength: 0)
                     }
-                    if record.isTracker || record.isIPAddress {
-                        HStack(spacing: 6) {
-                            if record.isTracker { TrackerBadge() }
-                            if record.isIPAddress { IPBadge() }
-                        }
+                    HStack(spacing: 6) {
+                        DomainCategoryBadge(category: category)
+                        if record.isIPAddress { IPBadge() }
                     }
+                    Text(category.detail)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    LabeledContent("Category", value: category.title)
                     LabeledContent("Hits", value: record.hits.formatted())
                     if record.nonAppHitCount > 0 {
                         LabeledContent("Non-app (background) hits", value: record.nonAppHitCount.formatted())
@@ -391,7 +425,9 @@ struct SiteLabel: View {
                 .font(.subheadline.weight(.semibold))
                 .lineLimit(1)
             if group.isIP { IPBadge() }
-            if group.trackerCount > 0 { TrackerBadge() }
+            if let category = DomainClassifier.dominantCategory(for: group.domains) {
+                DomainCategoryBadge(category: category)
+            }
             Spacer(minLength: 4)
             Text("\(group.domains.count) · \(group.hits.formatted())")
                 .font(.caption)

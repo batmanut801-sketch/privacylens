@@ -3,6 +3,7 @@ import SwiftUI
 struct AppsView: View {
     @EnvironmentObject var store: ReportStore
     @State private var query = ""
+    @State private var categoryFilter: DomainCategory? = nil
 
     private var flaggedIds: Set<String> {
         guard let report = store.reviewReport() else { return [] }
@@ -20,8 +21,24 @@ struct AppsView: View {
         }
     }
 
+    /// Apps that contact a domain in the chosen category, sorted by hits in that category.
+    private func filterByCategory(_ input: [AppRecord], category: DomainCategory?) -> [AppRecord] {
+        guard let category else { return input }
+        return input
+            .map { app in
+                (app: app, count: app.domains.filter { DomainClassifier.category(for: $0) == category }.count,
+                 hits: app.domains.filter { DomainClassifier.category(for: $0) == category }.reduce(0) { $0 + $1.hits })
+            }
+            .filter { $0.count > 0 }
+            .sorted { a, b in
+                a.hits != b.hits ? a.hits > b.hits : a.app.bundleId < b.app.bundleId
+            }
+            .map { $0.app }
+    }
+
     var body: some View {
-        let apps = filtered(Analysis.mergeReports(store.scopedReports), query: query)
+        let allApps = filtered(Analysis.mergeReports(store.scopedReports), query: query)
+        let shownApps = filterByCategory(allApps, category: categoryFilter)
         let flags = flaggedIds
         List {
             if store.reports.isEmpty {
@@ -39,17 +56,26 @@ struct AppsView: View {
                         ReportScopePicker()
                     }
                 }
-                if apps.isEmpty {
+                Section {
+                    Picker("Category", selection: $categoryFilter) {
+                        Text("All").tag(DomainCategory?.none)
+                        ForEach(DomainCategory.allCases, id: \.self) { category in
+                            Text(category.title).tag(Optional(category))
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                }
+                if shownApps.isEmpty {
                     Section {
                         EmptyStateView(
                             title: "No apps found",
-                            message: "Try another search.",
+                            message: categoryFilter == nil ? "Try another search." : "No app in this list contacted a \(categoryFilter?.title.lowercased() ?? "") domain. Choose All to see every app.",
                             systemImage: "magnifyingglass"
                         )
                     }
                 } else {
                     Section {
-                        ForEach(apps) { app in
+                        ForEach(shownApps) { app in
                             NavigationLink {
                                 AppDetailView(app: app)
                             } label: {
@@ -57,7 +83,7 @@ struct AppsView: View {
                             }
                         }
                     } header: {
-                        Text("\(apps.count) apps · sorted by activity")
+                        Text(categoryFilter.map { "\(shownApps.count) apps · \($0.title) domains" } ?? "\(shownApps.count) apps · sorted by activity")
                     }
                 }
             }
@@ -95,6 +121,14 @@ struct AppRow: View {
                 CategoryChipGrid(categories: app.categories, counts: app.sensorTotals)
                     .padding(.vertical, 2)
             }
+            let domainCategories = DomainClassifier.counts(for: app.domains)
+            if !domainCategories.isEmpty {
+                HStack(spacing: 6) {
+                    ForEach(domainCategories) { item in
+                        DomainCategoryBadge(category: item.category, count: item.count)
+                    }
+                }
+            }
             HStack(spacing: 12) {
                 Label("\(app.domains.count) domains", systemImage: "globe")
                 if !app.domains.isEmpty {
@@ -117,11 +151,15 @@ struct AppDetailView: View {
     let app: AppRecord
     @EnvironmentObject var copyCenter: CopyCenter
     @State private var expandedSites: Set<String> = []
+    @State private var domainGroup = 1
+    @State private var categoryFilter: DomainCategory? = nil
 
     var body: some View {
-        let sites = Analysis.siteGroups(for: app)
+        let filteredDomains = DomainClassifier.sorted(app.domains, in: categoryFilter)
+        let sites = Analysis.siteGroups(for: AppRecord(bundleId: app.bundleId, domains: filteredDomains))
         let timeline = Analysis.timeline(for: app)
         let maxWeight = timeline.map { $0.weight }.max() ?? 1
+        let summary = DomainClassifier.counts(for: app.domains)
 
         List {
             Section {
@@ -143,6 +181,13 @@ struct AppDetailView: View {
                     .foregroundStyle(.secondary)
                 }
                 .padding(.vertical, 4)
+                if !summary.isEmpty {
+                    HStack(spacing: 6) {
+                        ForEach(summary) { item in
+                            DomainCategoryBadge(category: item.category, count: item.count)
+                        }
+                    }
+                }
             }
 
             Section("Sensors & permissions") {
@@ -161,11 +206,69 @@ struct AppDetailView: View {
             }
 
             Section {
-                if sites.isEmpty {
+                Picker("Group domains", selection: $domainGroup) {
+                    Text("By site").tag(0)
+                    Text("By category").tag(1)
+                }
+                .pickerStyle(.segmented)
+                Picker("Category", selection: $categoryFilter) {
+                    Text("All categories").tag(DomainCategory?.none)
+                    ForEach(DomainCategory.allCases, id: \.self) { category in
+                        Text(category.title).tag(Optional(category))
+                    }
+                }
+            } header: {
+                HStack(spacing: 8) {
+                    Text("Domains")
+                    Spacer(minLength: 4)
+                    if !app.domains.isEmpty {
+                        Button {
+                            copyCenter.copy(
+                                CopySupport.listText(app.domains.map { $0.domain }),
+                                confirmation: "Copied all \(app.domains.count) domains"
+                            )
+                        } label: {
+                            Label("Copy all", systemImage: "doc.on.doc")
+                                .font(.caption.weight(.semibold))
+                        }
+                        .buttonStyle(.borderless)
+                        .textCase(nil)
+                        .accessibilityLabel("Copy all domains")
+                    }
+                }
+            }
+
+            if app.domains.isEmpty {
+                Section {
                     Text("No network activity in this report.")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
-                } else {
+                }
+            } else if filteredDomains.isEmpty {
+                Section {
+                    Text("No domain in this category for this app.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+            } else if domainGroup == 1 {
+                ForEach(DomainCategory.allCases, id: \.self) { category in
+                    let items = filteredDomains.filter { DomainClassifier.category(for: $0) == category }
+                    if !items.isEmpty {
+                        Section {
+                            ForEach(items) { record in
+                                DomainRow(record: record)
+                            }
+                        } header: {
+                            HStack(spacing: 6) {
+                                DomainCategoryBadge(category: category)
+                                Spacer(minLength: 4)
+                                Text("\(items.count) domain\(items.count == 1 ? "" : "s")")
+                            }
+                        }
+                    }
+                }
+            } else {
+                Section {
                     ForEach(sites) { group in
                         DisclosureGroup(
                             isExpanded: Binding(
@@ -181,25 +284,6 @@ struct AppDetailView: View {
                         } label: {
                             SiteLabel(group: group)
                         }
-                    }
-                }
-            } header: {
-                HStack(spacing: 8) {
-                    Text("Domains by site")
-                    Spacer(minLength: 4)
-                    if !app.domains.isEmpty {
-                        Button {
-                            copyCenter.copy(
-                                CopySupport.listText(app.domains.map { $0.domain }),
-                                confirmation: "Copied all \(app.domains.count) domains"
-                            )
-                        } label: {
-                            Label("Copy all", systemImage: "doc.on.doc")
-                                .font(.caption.weight(.semibold))
-                        }
-                        .buttonStyle(.borderless)
-                        .textCase(nil)
-                        .accessibilityLabel("Copy all domains")
                     }
                 }
             }
