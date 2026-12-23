@@ -347,6 +347,78 @@ enum CopySupport {
     }
 }
 
+// MARK: - Launch log
+
+/// Tiny log in the app's Documents folder (visible in On My iPhone > PrivacyLens) that records the
+/// last launch stages and any crash signal, so a crash on the iPhone can be diagnosed.
+enum LaunchLog {
+    static let fileName = "privacylens-log.txt"
+    private static let maxBytes = 16_000
+
+    static var fileURL: URL? {
+        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first?.appendingPathComponent(fileName)
+    }
+
+    /// Last `count` lines of a log text, for the Settings screen.
+    static func lastLines(_ text: String, count: Int) -> String {
+        guard count > 0 else { return "" }
+        let lines = text.split(separator: "\n", omittingEmptySubsequences: true).map(String.init)
+        return lines.suffix(count).joined(separator: "\n")
+    }
+
+    /// Appends one line. Never throws and never stops the app.
+    static func write(_ message: String) {
+        guard let url = fileURL else { return }
+        let line = "\(Fmt.shortDateTime.string(from: Date())) \(message)\n"
+        let fm = FileManager.default
+        do {
+            if !fm.fileExists(atPath: url.path) {
+                try line.write(to: url, atomically: true, encoding: .utf8)
+                return
+            }
+            let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+            if size > maxBytes {
+                try "PrivacyLens log\n".write(to: url, atomically: true, encoding: .utf8)
+            }
+            let handle = try FileHandle(forWritingTo: url)
+            defer { try? handle.close() }
+            _ = try handle.seekToEnd()
+            try handle.write(contentsOf: Data(line.utf8))
+        } catch {
+            // The log must never stop the app.
+        }
+    }
+
+    static func readText() -> String {
+        guard let url = fileURL else { return "" }
+        return (try? String(contentsOf: url, encoding: .utf8)) ?? ""
+    }
+
+    /// Logs uncaught exceptions and fatal signals (for example a Swift runtime trap).
+    static func installCrashHandlers() {
+        NSSetUncaughtExceptionHandler { exception in
+            LaunchLog.write("CRASH exception \(exception.name.rawValue): \(exception.reason ?? "")")
+        }
+        for sig in [SIGABRT, SIGSEGV, SIGILL, SIGTRAP, SIGBUS, SIGFPE] {
+            signal(sig) { signo in
+                LaunchLog.writeSignal(signo)
+                signal(signo, SIG_DFL)
+                raise(signo)
+            }
+        }
+    }
+
+    /// Minimal write for a signal handler: a fixed line is appended with plain POSIX calls.
+    static func writeSignal(_ signo: Int32) {
+        guard let url = fileURL else { return }
+        let fd = open(url.path, O_WRONLY | O_CREAT | O_APPEND, 0o644)
+        if fd < 0 { return }
+        let line = "Signal \(signo): crash\n"
+        _ = line.withCString { ptr in write(fd, ptr, strlen(ptr)) }
+        close(fd)
+    }
+}
+
 // MARK: - Import helpers
 
 enum ImportSupport {
