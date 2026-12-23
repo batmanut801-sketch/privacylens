@@ -330,6 +330,23 @@ enum Fmt {
     }
 }
 
+// MARK: - Copy helpers
+
+enum CopySupport {
+    /// Newline separated text for "Copy all": the exact full domain names, in order, without duplicates.
+    static func listText(_ domains: [String]) -> String {
+        var seen = Set<String>()
+        var out: [String] = []
+        for domain in domains {
+            let trimmed = domain.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.isEmpty || seen.contains(trimmed) { continue }
+            seen.insert(trimmed)
+            out.append(trimmed)
+        }
+        return out.joined(separator: "\n")
+    }
+}
+
 // MARK: - Import helpers
 
 enum ImportSupport {
