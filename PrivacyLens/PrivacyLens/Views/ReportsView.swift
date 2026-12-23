@@ -1,28 +1,34 @@
 import SwiftUI
+import UIKit
 import UniformTypeIdentifiers
 
 struct ReportsView: View {
     @EnvironmentObject var store: ReportStore
-    @State private var showPicker = false
-    @State private var showFolder = false
+    @State private var activeSheet: SheetKind?
+
+    private enum SheetKind: String, Identifiable {
+        case picker
+        case folder
+        var id: String { rawValue }
+    }
 
     var body: some View {
         List {
             Section {
                 Button {
-                    showPicker = true
+                    activeSheet = .picker
                 } label: {
                     Label("Import report from Files", systemImage: "square.and.arrow.down.on.square")
                 }
                 Button {
-                    showFolder = true
+                    activeSheet = .folder
                 } label: {
                     Label("Import from PrivacyLens folder", systemImage: "folder")
                 }
             } header: {
                 Text("Import")
             } footer: {
-                Text("Get the file from Settings > Privacy & Security > App Privacy Report. You can pick any file; PrivacyLens checks the content after you pick it. You can also drop the file into On My iPhone > PrivacyLens in the Files app, or share it straight to PrivacyLens.")
+                Text("Get the file from Settings > Privacy & Security > App Privacy Report. You can pick it from any folder in Files: On My iPhone, iCloud Drive or another app's folder. PrivacyLens checks the content after you pick it. You can also drop the file into On My iPhone > PrivacyLens in the Files app, or share it straight to PrivacyLens.")
             }
 
             if let summary = store.lastImport {
@@ -63,24 +69,24 @@ struct ReportsView: View {
                 ImportProgressOverlay(progress: progress, status: store.importStatus)
             }
         }
-        .fileImporter(
-            isPresented: $showPicker,
-            allowedContentTypes: [.item],
-            allowsMultipleSelection: true
-        ) { result in
-            switch result {
-            case .success(let urls):
-                for url in urls { store.importFile(url: url) }
-            case .failure(let error):
-                let ns = error as NSError
-                let cancelled = ns.domain == NSCocoaErrorDomain && ns.code == NSUserCancelledError
-                if !cancelled {
-                    store.alertMessage = "The file picker failed.\n\nReason: \(ns.localizedDescription) (\(ns.domain) \(ns.code))\n\nTry again, or copy the file to On My iPhone > PrivacyLens and use Import from PrivacyLens folder."
-                }
+        .sheet(item: $activeSheet, onDismiss: {
+            store.flushDeferredAlert()
+        }) { sheet in
+            switch sheet {
+            case .picker:
+                DocumentPicker(
+                    onPick: { urls in
+                        activeSheet = nil
+                        for url in urls {
+                            store.importFile(url: url, deferAlert: true)
+                        }
+                    },
+                    onCancel: { activeSheet = nil }
+                )
+                .ignoresSafeArea()
+            case .folder:
+                AppFolderSheet()
             }
-        }
-        .sheet(isPresented: $showFolder) {
-            AppFolderSheet()
         }
         .alert(
             "Import",
@@ -92,6 +98,43 @@ struct ReportsView: View {
             Button("OK", role: .cancel) { store.alertMessage = nil }
         } message: {
             Text(store.alertMessage ?? "")
+        }
+    }
+}
+
+/// UIKit document picker that copies the picked file into the app's own temporary folder
+/// (`asCopy: true`). The copy needs no security scope, works for On My iPhone folders, iCloud Drive
+/// and other apps' folders, and lets iCloud files download before the pick returns.
+struct DocumentPicker: UIViewControllerRepresentable {
+    var onPick: ([URL]) -> Void
+    var onCancel: () -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(self)
+    }
+
+    func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.item], asCopy: true)
+        picker.allowsMultipleSelection = true
+        picker.delegate = context.coordinator
+        return picker
+    }
+
+    func updateUIViewController(_ uiViewController: UIDocumentPickerViewController, context: Context) {}
+
+    final class Coordinator: NSObject, UIDocumentPickerDelegate {
+        private let parent: DocumentPicker
+
+        init(_ parent: DocumentPicker) {
+            self.parent = parent
+        }
+
+        func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+            parent.onPick(urls)
+        }
+
+        func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+            parent.onCancel()
         }
     }
 }
@@ -111,7 +154,7 @@ struct ImportSummaryView: View {
             Text("\(summary.apps) apps · \(summary.domains) domains · \(summary.trackingDomains) tracking · \(summary.sensors) sensor accesses · \(summary.records.formatted()) records")
                 .font(.caption)
                 .foregroundStyle(.secondary)
-            Text("\(summary.linesRead.formatted()) lines read · \(summary.skipped) skipped · \(summary.ignored) unknown types · \(ByteCountFormatter.string(fromByteCount: Int64(summary.bytes), countStyle: .file))")
+            Text("\(summary.linesRead.formatted()) lines read · \(summary.skipped) skipped · \(summary.ignored) unknown types · \(ImportSupport.byteText(summary.bytes))")
                 .font(.caption2)
                 .foregroundStyle(.tertiary)
         }
