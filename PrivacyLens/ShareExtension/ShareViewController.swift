@@ -3,6 +3,7 @@ import UIKit
 private final class ShareCounter {
     var saved = 0
     var rejected = 0
+    var failed = 0
 }
 
 final class ShareViewController: UIViewController {
@@ -66,7 +67,7 @@ final class ShareViewController: UIViewController {
         let items = (extensionContext?.inputItems as? [NSExtensionItem]) ?? []
         let providers = items.flatMap { $0.attachments ?? [] }
         guard !providers.isEmpty else {
-            finish(message: "No file was shared. Share a .ndjson file from the Files app.", success: false)
+            finish(message: "No file was shared. Share the App Privacy Report file from Settings or Files.", success: false)
             return
         }
         guard ShareInbox.containerURL() != nil else {
@@ -77,17 +78,17 @@ final class ShareViewController: UIViewController {
         let counter = ShareCounter()
         let lock = NSLock()
         let group = DispatchGroup()
-        let allowedExtensions: Set<String> = ["ndjson", "jsonl", "json", "txt"]
         let stamp = Int(Date().timeIntervalSince1970)
 
         for (index, provider) in providers.enumerated() {
-            let typeId = provider.registeredTypeIdentifiers.first ?? "public.data"
             group.enter()
-            provider.loadFileRepresentation(forTypeIdentifier: typeId) { url, _ in
+            loadFile(from: provider) { url in
                 defer { group.leave() }
-                guard let url else { return }
-                let ext = url.pathExtension.lowercased()
-                guard ext.isEmpty || allowedExtensions.contains(ext) else {
+                guard let url else {
+                    lock.lock(); counter.failed += 1; lock.unlock()
+                    return
+                }
+                guard Self.looksLikeReport(url) else {
                     lock.lock(); counter.rejected += 1; lock.unlock()
                     return
                 }
@@ -96,7 +97,7 @@ final class ShareViewController: UIViewController {
                 if ShareInbox.storePending(from: url, fileName: rawName) {
                     lock.lock(); counter.saved += 1; lock.unlock()
                 } else {
-                    lock.lock(); counter.rejected += 1; lock.unlock()
+                    lock.lock(); counter.failed += 1; lock.unlock()
                 }
             }
         }
@@ -105,15 +106,57 @@ final class ShareViewController: UIViewController {
             lock.lock()
             let saved = counter.saved
             let rejected = counter.rejected
+            let failed = counter.failed
             lock.unlock()
             if saved > 0 {
                 self?.finish(message: "Report ready. PrivacyLens will import “\(saved == 1 ? "this file" : "these files")” when you open the app.", success: true)
             } else if rejected > 0 {
-                self?.finish(message: "Only App Privacy Report files (.ndjson) can be opened in PrivacyLens.", success: false)
+                self?.finish(message: "That file does not look like an App Privacy Report. Share the export file from Settings > Privacy & Security > App Privacy Report (it contains JSON lines).", success: false)
+            } else if failed > 0 {
+                self?.finish(message: "Could not read the shared file. Try again, or import it from the Reports tab.", success: false)
             } else {
-                self?.finish(message: "Could not read the shared file. Try again or import it from the Reports tab.", success: false)
+                self?.finish(message: "No file was shared. Share the App Privacy Report file from Settings or Files.", success: false)
             }
         }
+    }
+
+    /// Loads any shared file. Tries the provider's own type identifiers first, then public.data.
+    private func loadFile(from provider: NSItemProvider, completion: @escaping (URL?) -> Void) {
+        var identifiers = provider.registeredTypeIdentifiers.filter { $0 != "public.item" }
+        if identifiers.isEmpty { identifiers = ["public.data"] }
+        load(provider: provider, identifiers: Array(identifiers.prefix(4)), completion: completion)
+    }
+
+    private func load(provider: NSItemProvider, identifiers: [String], completion: @escaping (URL?) -> Void) {
+        guard let first = identifiers.first else {
+            completion(nil)
+            return
+        }
+        provider.loadFileRepresentation(forTypeIdentifier: first) { [weak self] url, _ in
+            if let url {
+                completion(url)
+            } else if identifiers.count > 1 {
+                self?.load(provider: provider, identifiers: Array(identifiers.dropFirst()), completion: completion)
+            } else {
+                completion(nil)
+            }
+        }
+    }
+
+    /// Accepts .ndjson/.jsonl/.json files of any type, and any other file whose content starts like JSON.
+    private static func looksLikeReport(_ url: URL) -> Bool {
+        let ext = url.pathExtension.lowercased()
+        if ["ndjson", "jsonl", "json"].contains(ext) { return true }
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return false }
+        defer { try? handle.close() }
+        let data = (try? handle.read(upToCount: 4096)) ?? Data()
+        guard var text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1) else {
+            return false
+        }
+        while let first = text.unicodeScalars.first, CharacterSet.whitespacesAndNewlines.contains(first) || first == "\u{FEFF}" {
+            text.removeFirst()
+        }
+        return text.hasPrefix("{") || text.hasPrefix("[")
     }
 
     private func finish(message: String, success: Bool) {
