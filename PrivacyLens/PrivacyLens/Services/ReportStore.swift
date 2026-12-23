@@ -27,7 +27,7 @@ struct ImportSummary: Identifiable, Equatable {
 /// Builds the failure text with real numbers so a report file that does not import can be diagnosed.
 func emptyReportMessage(name: String, parsed: ParsedReport, bytes: Int) -> String {
     var lines: [String] = []
-    lines.append("No usable records were found in “\(name)”。”.replacingOccurrences(of: "。”", with: "."))
+    lines.append("No usable records were found in " + name + ".")
     lines.append("")
     lines.append("Lines read: \(parsed.totalLines)")
     lines.append("Lines parsed: \(parsed.parsedLines)")
