@@ -414,8 +414,10 @@ enum Analysis {
 
                     let key = app.bundleId + "|" + record.domain
                     if var existing = hits[key] {
-                        existing.domain?.hits += record.hits
-                        existing.domain?.isTracker = (existing.domain?.isTracker ?? false) || record.isTracker
+                        var updated = existing.domain ?? record
+                        updated.hits += record.hits
+                        updated.isTracker = updated.isTracker || record.isTracker
+                        existing.domain = updated
                         for item in matched where !existing.matches.contains(item) && existing.matches.count < 6 {
                             existing.matches.append(item)
                         }
