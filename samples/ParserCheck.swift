@@ -105,6 +105,19 @@ enum ParserCheck {
             failures += 1
         }
 
+        // Copy helpers: long press and copy buttons copy the exact full domain shown.
+        let copiedList = CopySupport.listText(["sub.example.com", "example.com", "sub.example.com", "  "])
+        print("File: copy helpers")
+        print("  listText: \(copiedList.replacingOccurrences(of: "\n", with: " | "))")
+        if copiedList != "sub.example.com\nexample.com" {
+            print("FAIL: listText did not join full domains with newlines without duplicates")
+            failures += 1
+        }
+        if !CopySupport.listText([]).isEmpty {
+            print("FAIL: listText of an empty list is not empty")
+            failures += 1
+        }
+
         if failures > 0 {
             print("ParserCheck FAILED (\(failures) problem(s))")
             exit(1)
