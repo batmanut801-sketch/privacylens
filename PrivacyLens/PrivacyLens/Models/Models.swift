@@ -329,3 +329,23 @@ enum Fmt {
         }
     }
 }
+
+// MARK: - Import helpers
+
+enum ImportSupport {
+    /// Real error text and code, for an alert.
+    static func errorDetail(_ error: Error) -> String {
+        let ns = error as NSError
+        return "\(ns.localizedDescription) (\(ns.domain) \(ns.code))"
+    }
+
+    static func byteText(_ bytes: Int) -> String {
+        ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
+    }
+
+    static func isDirectory(_ url: URL) -> Bool {
+        var isDir: ObjCBool = false
+        let exists = FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir)
+        return exists && isDir.boolValue
+    }
+}

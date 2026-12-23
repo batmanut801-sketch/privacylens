@@ -76,6 +76,35 @@ enum ParserCheck {
             }
         }
 
+        // Import helpers used by the importer: the alert must keep the real error text and code.
+        let sampleError = NSError(
+            domain: "NSCocoaErrorDomain",
+            code: 257,
+            userInfo: [NSLocalizedDescriptionKey: "You don’t have permission to view it."]
+        )
+        let detail = ImportSupport.errorDetail(sampleError)
+        print("File: import helpers")
+        print("  errorDetail: \(detail)")
+        if !detail.contains("257") || !detail.contains("NSCocoaErrorDomain") || !detail.contains("permission") {
+            print("FAIL: errorDetail dropped the real error text or code")
+            failures += 1
+        }
+        if ImportSupport.byteText(690_805).isEmpty {
+            print("FAIL: byteText returned an empty string")
+            failures += 1
+        }
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("ParserCheckDir-\(UUID().uuidString)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        if !ImportSupport.isDirectory(tempDir) {
+            print("FAIL: isDirectory did not detect a folder")
+            failures += 1
+        }
+        if ImportSupport.isDirectory(URL(fileURLWithPath: args[1])) {
+            print("FAIL: isDirectory called a file a folder")
+            failures += 1
+        }
+
         if failures > 0 {
             print("ParserCheck FAILED (\(failures) problem(s))")
             exit(1)
