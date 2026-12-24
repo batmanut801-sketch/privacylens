@@ -46,3 +46,7 @@ The GitHub Actions workflow `.github/workflows/build.yml` runs on `workflow_disp
 ## License
 
 MIT. See [LICENSE](LICENSE).
+
+## Support
+
+I'm here helping the community and would appreciate your help. Venmo me at <https://venmo.com/u/Frank-Contreras-80>

@@ -69,6 +69,18 @@ struct SettingsView: View {
                     .textSelection(.enabled)
             }
 
+            Section("Support") {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("I'm here helping the community and would appreciate your help. Venmo me at")
+                        .font(.subheadline)
+                    if let url = URL(string: "https://venmo.com/u/Frank-Contreras-80") {
+                        Link("https://venmo.com/u/Frank-Contreras-80", destination: url)
+                            .font(.subheadline)
+                    }
+                }
+                .padding(.vertical, 2)
+            }
+
             Section {
                 Text("MIT License. Made for Frank.")
                     .font(.caption)
