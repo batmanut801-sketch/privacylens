@@ -33,7 +33,7 @@ The parser is tolerant: camelCase and snake_case keys both work, the bundle id c
 
 ## Build
 
-The GitHub Actions workflow `.github/workflows/build.yml` runs on `workflow_dispatch`, archives the app with `xcodebuild archive` and `CODE_SIGNING_ALLOWED=NO`, packages an unsigned `PrivacyLens.ipa`, and publishes a release named `ipa-<run number>` with the asset `PrivacyLens.ipa`.
+The GitHub Actions workflow `.github/workflows/build.yml` runs on `workflow_dispatch`, archives the app with `xcodebuild archive` and `CODE_SIGNING_ALLOWED=NO`, packages an unsigned `PrivacyLens.ipa`, and publishes a release tagged with the app version `1.0.<run_number>` and the asset `PrivacyLens.ipa`.
 
 - Bundle id: `com.frankie.privacylens`
 - Share extension: `com.frankie.privacylens.ShareExtension`
