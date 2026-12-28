@@ -120,7 +120,18 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="ipa-${{ github.run_number }}"
-          gh release create "$TAG" PrivacyLens.ipa \
-            --title "PrivacyLens $TAG" \
-            --notes "Unsigned PrivacyLens IPA (arm64, iOS 17+), version 1.0.${{ github.run_number }} (build ${{ github.run_number }}), bundle id com.frankie.privacylens, with the PrivacyLens Share extension, from run ${{ github.run_id }}."
+          set -euo pipefail
+          VERSION="1.0.${{ github.run_number }}"
+          BUILD="${{ github.run_number }}"
+          TAG="$VERSION"
+          TITLE="PrivacyLens ${VERSION} (${BUILD}) (unsigned IPA)"
+          NOTES="Unsigned PrivacyLens IPA (arm64, iOS 17+), version ${VERSION} (build ${BUILD}), bundle id com.frankie.privacylens, with the PrivacyLens Share extension, from run ${{ github.run_id }}."
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" PrivacyLens.ipa --clobber
+            gh release edit "$TAG" --title "$TITLE" --notes "$NOTES" --latest
+          else
+            gh release create "$TAG" PrivacyLens.ipa \
+              --title "$TITLE" \
+              --notes "$NOTES" \
+              --latest
+          fi
